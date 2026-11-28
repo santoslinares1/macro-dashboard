@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "_macros.html" import card %}
+{% block title %}Inicio{% endblock %}
+{% block content %}
+<section class="hero">
+  <div>
+    <h1>Indicadores macroeconómicos</h1>
+    <p>{{ n_series }} series de fuentes oficiales para Argentina, Brasil, Chile, México y Estados Unidos, actualizadas todos los días.</p>
+  </div>
+  {% if last_run %}
+  <div class="hero-meta">Última actualización<br><strong>{{ last_run.finished_at[:16].replace('T', ' ') if last_run.finished_at else 'en curso' }} UTC</strong></div>
+  {% endif %}
+</section>
+
+<h2>Argentina hoy</h2>
+<div class="grid cards">
+  {% for s in highlights %}{{ card(s) }}{% endfor %}
+</div>
+
+<h2>Mercados y commodities</h2>
+<div class="grid cards">
+  {% for s in markets %}{{ card(s) }}{% endfor %}
+</div>
+
+<h2>Comparación entre países <small class="muted">último dato anual · FMI y Banco Mundial</small></h2>
+<div class="table-wrap">
+<table class="table compare">
+  <thead>
+    <tr><th>Indicador</th>{% for c in compare_countries %}<th class="num">{{ countries[c] }}</th>{% endfor %}<th>Unidad</th></tr>
+  </thead>
+  <tbody>
+  {% for row in compare %}
+    <tr>
+      <td><a href="/comparar/{{ row.indicator }}">{{ row.label }}</a></td>
+      {% for c in compare_countries %}
+        {% set cell = row.cells.get(c) %}
+        <td class="num">
+          {% if cell and cell.last %}
+            <a href="/serie/{{ cell.id }}">{{ cell.last.value|num(1) }}</a>
+            <span class="year">{{ cell.last.date[:4] }}</span>
+          {% else %}<span class="muted">s/d</span>{% endif %}
+        </td>
+      {% endfor %}
+      <td class="muted">{{ row.unit }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+<script>document.querySelectorAll('canvas.spark').forEach(drawSpark);</script>
+{% endblock %}

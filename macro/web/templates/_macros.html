@@ -1,0 +1,22 @@
+{% macro badge(s) -%}
+  {% if not s.official %}<span class="badge warn" title="Fuente no oficial">No oficial</span>{% endif %}
+{%- endmacro %}
+
+{% macro delta(s) -%}
+  {% if s.change %}
+    <span class="delta {{ 'up' if s.change.value > 0 else 'down' if s.change.value < 0 else '' }}">{{ s.change|chg }}</span>
+  {% endif %}
+{%- endmacro %}
+
+{% macro card(s) -%}
+<a class="card" href="/serie/{{ s.id }}">
+  <div class="card-head">
+    <span class="card-title">{{ s.name }}</span>
+    {{ badge(s) }}
+  </div>
+  <div class="card-value">{{ s.last.value|num }} <small>{{ s.unit }}</small></div>
+  <div class="card-meta">{{ delta(s) }} <span>{{ s.last.date|fdate(s.frequency) }}</span></div>
+  <div class="spark-box"><canvas class="spark" data-values='{{ s.spark|tojson }}'></canvas></div>
+  <div class="card-source">{{ s.source_short }}</div>
+</a>
+{%- endmacro %}

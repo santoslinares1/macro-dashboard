@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}Comparar: {{ label }}{% endblock %}
+{% block content %}
+<h1>Comparar países</h1>
+<div class="tabs">
+  {% for o in options %}<a href="/comparar/{{ o.indicator }}" class="{{ 'active' if o.indicator == indicator }}">{{ o.label }}</a>{% endfor %}
+</div>
+<section class="panel">
+  <div class="panel-head"><h2>{{ label }} <small class="muted">{{ rows[0].unit }}</small></h2></div>
+  <div class="chart-box"><canvas id="chart"></canvas></div>
+</section>
+<div class="table-wrap">
+<table class="table">
+  <thead><tr><th>País</th><th class="num">Último</th><th class="num">Anterior</th><th class="num">Variación</th><th>Período</th><th>Fuente</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td><a href="/serie/{{ r.id }}">{{ countries.get(r.country, r.country) }}</a></td>
+      <td class="num strong">{{ r.last.value|num if r.last }}</td>
+      <td class="num muted">{{ r.prev.value|num if r.prev }}</td>
+      <td class="num">{% if r.change %}<span class="delta {{ 'up' if r.change.value > 0 else 'down' }}">{{ r.change|chg }}</span>{% endif %}</td>
+      <td>{{ r.last.date|fdate(r.frequency) if r.last }}</td>
+      <td><a href="{{ r.source_url }}" target="_blank" rel="noopener">{{ r.source_short }} ↗</a></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% if rows[0].notes %}<p class="muted small">{{ rows[0].notes }}</p>{% endif %}
+<script>
+  compareChart(document.getElementById('chart'), {{ data|tojson }},
+    {{ rows|map(attribute='id')|list|tojson }}, {{ rows|map(attribute='country')|list|tojson }}, {{ countries|tojson }});
+</script>
+{% endblock %}

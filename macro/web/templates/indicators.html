@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, delta %}
+{% block title %}Indicadores{% endblock %}
+{% block content %}
+<h1>Indicadores</h1>
+<form class="filters" method="get">
+  <input type="search" name="q" value="{{ q }}" placeholder="Buscar: inflación, reservas, PIB…">
+  <select name="country"><option value="">Todos los países</option>
+    {% for code, name in countries.items() %}<option value="{{ code }}" {{ 'selected' if code == country }}>{{ name }}</option>{% endfor %}
+  </select>
+  <select name="category"><option value="">Todas las categorías</option>
+    {% for c in categories %}<option {{ 'selected' if c == category }}>{{ c }}</option>{% endfor %}
+  </select>
+  <select name="source"><option value="">Todas las fuentes</option>
+    {% for sid, src in sources.items() %}<option value="{{ sid }}" {{ 'selected' if sid == source }}>{{ src.short }}</option>{% endfor %}
+  </select>
+  <button type="submit">Filtrar</button>
+</form>
+<p class="muted">{{ rows|length }} series</p>
+<div class="table-wrap">
+<table class="table">
+  <thead><tr><th>Serie</th><th>País</th><th>Categoría</th><th class="num">Último</th><th class="num">Anterior</th><th class="num">Variación</th><th>Fecha</th><th>Fuente</th></tr></thead>
+  <tbody>
+  {% for s in rows %}
+    <tr>
+      <td><a href="/serie/{{ s.id }}">{{ s.name }}</a> {{ badge(s) }}<div class="muted small">{{ s.unit }} · {{ freq_label[s.frequency] }}</div></td>
+      <td>{{ countries.get(s.country, s.country) }}</td>
+      <td>{{ s.category }}</td>
+      <td class="num strong">{{ s.last.value|num if s.last }}</td>
+      <td class="num muted">{{ s.prev.value|num if s.prev }}</td>
+      <td class="num">{{ delta(s) }}</td>
+      <td class="nowrap">{{ s.last.date|fdate(s.frequency) if s.last }}</td>
+      <td class="nowrap"><a href="{{ s.source_url }}" target="_blank" rel="noopener">{{ s.source_short }} ↗</a></td>
+    </tr>
+  {% else %}
+    <tr><td colspan="8" class="muted">No hay series que coincidan.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endblock %}

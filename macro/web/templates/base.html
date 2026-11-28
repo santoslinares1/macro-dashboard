@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Macro Dashboard{% endblock %} · Macro Dashboard</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/chart.umd.min.js"></script>
+  <script src="/static/app.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="wrap topbar-inner">
+    <a href="/" class="brand"><span class="logo">MD</span> Macro Dashboard</a>
+    <nav>
+      <a href="/" class="{% if request.url.path == '/' %}active{% endif %}">Inicio</a>
+      <a href="/indicadores" class="{% if request.url.path.startswith('/indicadores') %}active{% endif %}">Indicadores</a>
+      <a href="/comparar/gdp_growth" class="{% if request.url.path.startswith('/comparar') %}active{% endif %}">Comparar países</a>
+      <a href="/estado" class="{% if request.url.path.startswith('/estado') %}active{% endif %}">Estado de datos</a>
+      <a href="/docs">API</a>
+    </nav>
+    <form action="/indicadores" class="search">
+      <input type="search" name="q" placeholder="Buscar indicador…" value="{{ q|default('') }}" aria-label="Buscar">
+    </form>
+  </div>
+</header>
+<main class="wrap">
+{% block content %}{% endblock %}
+</main>
+<footer class="wrap footer">
+  Datos de INDEC, Ministerio de Economía y BCRA (vía datos.gob.ar y API BCRA), Banco Mundial, FMI y FRED.
+  Mercados vía Yahoo Finance (fuente no oficial). Los pronósticos son modelos estadísticos, no datos oficiales.
+  · v{{ version }}
+</footer>
+</body>
+</html>

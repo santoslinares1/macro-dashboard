@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% from "_macros.html" import badge, delta %}
+{% block title %}{{ s.name }}{% endblock %}
+{% block content %}
+<nav class="crumbs"><a href="/indicadores">Indicadores</a> / <a href="/indicadores?country={{ s.country }}">{{ countries.get(s.country, s.country) }}</a> / {{ s.category }}</nav>
+<div class="series-head">
+  <div>
+    <h1>{{ s.name }} {{ badge(s) }}</h1>
+    <p class="muted">{{ countries.get(s.country, s.country) }} · {{ s.unit }} · {{ freq_label[s.frequency] }}</p>
+  </div>
+  <div class="actions">
+    <a class="btn" href="/api/series/{{ s.id }}/observations.csv">Descargar CSV</a>
+    <a class="btn" href="/api/series/{{ s.id }}">JSON</a>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="stat"><span>Último dato</span><strong>{{ s.last.value|num if s.last }}</strong><em>{{ s.last.date|fdate(s.frequency) if s.last }}</em></div>
+  <div class="stat"><span>Anterior</span><strong>{{ s.prev.value|num if s.prev }}</strong><em>{{ s.prev.date|fdate(s.frequency) if s.prev }}</em></div>
+  <div class="stat"><span>Variación</span><strong>{{ delta(s) or '—' }}</strong><em>contra el dato anterior</em></div>
+  <div class="stat"><span>Historia</span><strong>{{ n_obs|num(0) }}</strong><em>datos desde {{ first_date|fdate(s.frequency) }}</em></div>
+</div>
+
+<section class="panel">
+  <div class="panel-head">
+    <h2>Serie histórica</h2>
+    <div class="ranges" id="ranges">
+      <button data-years="1">1A</button><button data-years="5" class="active">5A</button><button data-years="10">10A</button><button data-years="0">Máx</button>
+    </div>
+  </div>
+  <div class="chart-box"><canvas id="chart"></canvas></div>
+  {% if fc %}<p class="model-note">Línea punteada: <strong>{{ fc.label }}</strong> ({{ fc.model }}, intervalo del 80 %).</p>{% endif %}
+</section>
+
+{% if fc %}
+<section class="panel">
+  <h2>Pronóstico <span class="badge model">Modelo</span></h2>
+  <p class="muted">Se elige el modelo con menor error absoluto medio (MAE) en un backtest de origen móvil a 1 paso sobre los últimos {{ fc.metrics[0].n_origins }} meses, y se compara contra un modelo ingenuo que repite el último valor. Si el modelo no le gana al ingenuo, el pronóstico no aporta información.</p>
+  <div class="two-col">
+    <table class="table">
+      <thead><tr><th>Modelo</th><th class="num">MAE</th><th class="num">MAPE</th><th class="num">MAE ingenuo</th><th class="num">Mejora</th></tr></thead>
+      <tbody>
+      {% for m in fc.metrics %}
+        <tr class="{{ 'selected' if m.selected }}">
+          <td>{{ m.model }}{% if m.selected %} <span class="badge">elegido</span>{% endif %}</td>
+          <td class="num">{{ m.mae|num }}</td>
+          <td class="num">{{ (m.mape|num(1) ~ ' %') if m.mape is not none else '—' }}</td>
+          <td class="num">{{ m.naive_mae|num }}</td>
+          {% set imp = (1 - m.mae / m.naive_mae) * 100 if m.naive_mae else 0 %}
+          <td class="num"><span class="delta {{ 'up' if imp > 0 else 'down' }}">{{ '+' if imp > 0 }}{{ imp|num(1) }} %</span></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <table class="table">
+      <thead><tr><th>Mes</th><th class="num">Pronóstico</th><th class="num">Rango 80 %</th></tr></thead>
+      <tbody>
+      {% for p in fc.points %}
+        <tr><td>{{ p.date|fdate('M') }}</td><td class="num">{{ p.yhat|num }}</td><td class="num muted">{{ p.lo80|num }} a {{ p.hi80|num }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+{% endif %}
+
+<section class="panel two-col">
+  <div>
+    <h2>Metadatos</h2>
+    <dl class="meta">
+      <dt>Fuente</dt><dd>{{ s.source_name }}</dd>
+      <dt>Serie original</dt><dd><a href="{{ s.source_url }}" target="_blank" rel="noopener">{{ s.source_key }} ↗</a></dd>
+      <dt>Unidad</dt><dd>{{ s.unit }}</dd>
+      <dt>Frecuencia</dt><dd>{{ freq_label[s.frequency] }}</dd>
+      <dt>Id interno</dt><dd><code>{{ s.id }}</code></dd>
+      <dt>Actualizada</dt><dd>{{ s.updated_at[:16].replace('T', ' ') if s.updated_at }} UTC</dd>
+      {% if s.notes %}<dt>Notas</dt><dd>{{ s.notes }}</dd>{% endif %}
+      {% if not s.official %}<dt>Aviso</dt><dd>Fuente no oficial, sin garantías de exactitud.</dd>{% endif %}
+    </dl>
+  </div>
+  {% if related %}
+  <div>
+    <h2>Mismo indicador en otros países</h2>
+    <table class="table">
+      <tbody>
+      {% for r in related %}
+        <tr><td><a href="/serie/{{ r.id }}">{{ countries.get(r.country, r.country) }}</a></td>
+            <td class="num">{{ r.last.value|num if r.last }}</td><td class="muted">{{ r.last.date|fdate(r.frequency) if r.last }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    <p><a href="/comparar/{{ s.indicator }}">Ver comparación →</a></p>
+  </div>
+  {% endif %}
+</section>
+
+<script>
+  seriesChart(document.getElementById('chart'), {{ obs|tojson }}, {{ (fc.points if fc else [])|tojson }},
+              {{ s.unit|tojson }}, {{ s.frequency|tojson }}, document.getElementById('ranges'));
+</script>
+{% endblock %}
