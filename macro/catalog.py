@@ -36,6 +36,8 @@ class SeriesSpec:
     forecast: bool = False
     notes: str = ""
     source_url: str = ""
+    formula: str = ""
+    inputs: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass
@@ -54,6 +56,9 @@ class Catalog:
     def get(self, series_id: str) -> SeriesSpec | None:
         return next((s for s in self.series if s.id == series_id), None)
 
+    def derived(self) -> list[SeriesSpec]:
+        return [s for s in self.series if s.source == "derived"]
+
 
 def source_url_for(source: str, key: str, country: str) -> str:
     """Link público a la serie original, para mostrar en la web."""
@@ -70,6 +75,12 @@ def source_url_for(source: str, key: str, country: str) -> str:
         return f"https://fred.stlouisfed.org/series/{base_key}"
     if source == "yahoo":
         return f"https://finance.yahoo.com/quote/{base_key}"
+    if source == "argentinadatos":
+        if key.startswith("dolares/"):
+            return f"https://api.argentinadatos.com/v1/cotizaciones/dolares/{key.split('/', 1)[1]}"
+        if key == "finanzas/riesgo-pais":
+            return "https://api.argentinadatos.com/v1/finanzas/indices/riesgo-pais"
+        return "https://argentinadatos.com/"
     return ""
 
 
@@ -92,6 +103,11 @@ def load_catalog(path: Path | str | None = None) -> Catalog:
     countries = dict(raw.get("countries", {}))
 
     items: list[dict] = list(raw.get("series", []))
+    for d in raw.get("derived") or []:
+        item = dict(d)
+        item["source"] = "derived"
+        item["key"] = item.get("key") or item.get("formula") or "derived"
+        items.append(item)
     mc = raw.get("multi_country") or {}
     for ind in mc.get("indicators", []):
         for c in mc.get("countries", []):
@@ -110,6 +126,10 @@ def load_catalog(path: Path | str | None = None) -> Catalog:
             raise ValueError(f"{it['id']}: fuente desconocida {it['source']}")
         if it["frequency"] not in VALID_FREQUENCIES:
             raise ValueError(f"{it['id']}: frecuencia inválida {it['frequency']}")
+        if it["source"] == "derived" and not it.get("formula"):
+            raise ValueError(f"{it['id']}: una serie derivada necesita formula")
+        if it["source"] == "derived" and not it.get("inputs"):
+            raise ValueError(f"{it['id']}: una serie derivada necesita inputs")
         series.append(
             SeriesSpec(
                 id=it["id"],
@@ -125,6 +145,8 @@ def load_catalog(path: Path | str | None = None) -> Catalog:
                 forecast=bool(it.get("forecast", False)),
                 notes=it.get("notes", ""),
                 source_url=it.get("source_url") or source_url_for(it["source"], str(it["key"]), it["country"]),
+                formula=str(it.get("formula") or ""),
+                inputs=tuple((str(k), str(v)) for k, v in (it.get("inputs") or {}).items()),
             )
         )
     return Catalog(sources=sources, countries=countries, series=series, compare=raw.get("compare", []))

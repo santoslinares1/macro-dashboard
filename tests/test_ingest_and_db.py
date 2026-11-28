@@ -81,4 +81,6 @@ def test_catalog_expands_multi_country(catalog):
     ids = {s.id for s in catalog.series}
     for c in ["arg", "bra", "chl", "mex", "usa"]:
         assert f"{c}-gdp-growth" in ids
-    assert all(s.source_url.startswith("https://") for s in catalog.series)
+    assert all(s.source_url.startswith("https://") for s in catalog.series if s.source != "derived")
+    assert catalog.get("arg-dolar-blue").source_url.startswith("https://api.argentinadatos.com/")
+    assert catalog.get("arg-riesgo-pais").source_url.endswith("riesgo-pais")

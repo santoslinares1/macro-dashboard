@@ -25,7 +25,8 @@ def spec(**kw) -> SeriesSpec:
 
 
 def test_registry_has_one_connector_per_source(catalog):
-    assert set(catalog.sources) == set(REGISTRY)
+    # "derived" es una fuente lógica, sin conector: las series se calculan en macro.derive.
+    assert set(REGISTRY) == set(catalog.sources) - {"derived"}
 
 
 def test_datos_gob_ar_parses_and_sends_params():
@@ -139,3 +140,44 @@ def test_http_does_not_retry_on_404():
 def test_http_gives_up_after_max_retries():
     with pytest.raises(ConnectorError):
         mock_http(lambda r: httpx.Response(429)).get_json("https://example.org")
+
+
+def test_registry_includes_argentinadatos_and_skips_derived(catalog):
+    from macro.connectors import REGISTRY
+    assert "argentinadatos" in REGISTRY
+    assert "derived" not in REGISTRY
+    assert set(REGISTRY) <= set(catalog.sources)
+    assert "derived" in catalog.sources
+
+
+def test_argentinadatos_batches_fx_and_uses_venta():
+    from macro.connectors.argentinadatos import ArgentinaDatosConnector
+
+    calls = []
+
+    def handler(req: httpx.Request):
+        calls.append(str(req.url))
+        if "cotizaciones/dolares" in str(req.url) and "riesgo" not in str(req.url):
+            return httpx.Response(200, json=fixture("argentinadatos_dolares.json"))
+        raise AssertionError(req.url)
+
+    c = ArgentinaDatosConnector(http=mock_http(handler))
+    specs = [
+        spec(id="blue", key="dolares/blue", frequency="D"),
+        spec(id="mep", key="dolares/bolsa", frequency="D"),
+        spec(id="ccl", key="dolares/contadoconliqui", frequency="D"),
+    ]
+    out = c.fetch_many(specs, date(2024, 1, 3))
+    assert len(calls) == 1
+    assert out["blue"] == [("2024-01-03", 1230), ("2024-01-04", None)]
+    assert out["mep"] == [("2024-01-03", 1020)]
+    assert out["ccl"] == []  # el único CCL es del 2, filtrado por start
+
+
+def test_argentinadatos_riesgo_pais():
+    from macro.connectors.argentinadatos import ArgentinaDatosConnector
+
+    c = ArgentinaDatosConnector(http=mock_http(
+        lambda r: httpx.Response(200, json=fixture("argentinadatos_riesgo.json"))))
+    pts = c.fetch(spec(id="rp", key="finanzas/riesgo-pais", frequency="D"), None)
+    assert pts == [("2024-01-02", 1900), ("2024-01-03", 1850), ("2024-01-04", None)]

@@ -42,6 +42,16 @@ sources:
     name: "Yahoo Finance (vía yfinance)"
     url: "https://finance.yahoo.com/"
     official: false
+  argentinadatos:
+    short: "ArgentinaDatos"
+    name: "ArgentinaDatos, API no oficial (cotizaciones y riesgo país, a partir de Ámbito y del EMBI de J.P. Morgan)"
+    url: "https://argentinadatos.com/"
+    official: false
+  derived:
+    short: "Calculado"
+    name: "Serie calculada a partir de otras series de esta base"
+    url: "https://github.com/santoslinares1/macro-dashboard"
+    official: false
 
 countries:
   ARG: Argentina
@@ -63,6 +73,8 @@ series:
      name: "Tasa BADLAR bancos privados", unit: "% TNA", frequency: D}
   - {id: arg-tamar, source: bcra, key: "44", country: ARG, indicator: tamar, category: Tasas,
      name: "Tasa TAMAR bancos privados", unit: "% TNA", frequency: D}
+  - {id: arg-tasa-plazo-fijo, source: bcra, key: "12", country: ARG, indicator: deposit_30d, category: Tasas,
+     name: "Tasa de depósitos a 30 días", unit: "% TNA", frequency: D}
   - {id: arg-inflacion-mensual, source: bcra, key: "27", country: ARG, indicator: cpi_mom, category: Precios,
      name: "Inflación mensual (IPC)", unit: "%", frequency: M, forecast: true}
   - {id: arg-inflacion-interanual, source: bcra, key: "28", country: ARG, indicator: cpi_yoy_monthly, category: Precios,
@@ -81,6 +93,21 @@ series:
      name: "Tasa de desocupación (EPH)", unit: "%", frequency: Q, scale: 100}
   - {id: arg-saldo-comercial, source: datos_gob_ar, key: "74.3_ISC_0_M_19", country: ARG, indicator: trade_balance_monthly, category: Sector externo,
      name: "Saldo comercial de bienes (ICA)", unit: "millones de USD", frequency: M, forecast: true}
+
+  # ---------- Argentina: ArgentinaDatos (no oficial) ----------
+  # Cotizaciones: se usa el tipo vendedor. El MEP es "bolsa" y el CCL es "contadoconliqui".
+  - {id: arg-dolar-blue, source: argentinadatos, key: "dolares/blue", country: ARG, indicator: fx_blue, category: Mercados,
+     name: "Dólar blue (vendedor)", unit: "ARS por USD", frequency: D,
+     notes: "Fuente no oficial. ArgentinaDatos agrega cotizaciones, en general a partir de Ámbito. Se usa el tipo vendedor."}
+  - {id: arg-dolar-mep, source: argentinadatos, key: "dolares/bolsa", country: ARG, indicator: fx_mep, category: Mercados,
+     name: "Dólar MEP (vendedor)", unit: "ARS por USD", frequency: D,
+     notes: "Fuente no oficial. En ArgentinaDatos la casa se llama bolsa. Se usa el tipo vendedor."}
+  - {id: arg-dolar-ccl, source: argentinadatos, key: "dolares/contadoconliqui", country: ARG, indicator: fx_ccl, category: Mercados,
+     name: "Dólar CCL (vendedor)", unit: "ARS por USD", frequency: D,
+     notes: "Fuente no oficial. En ArgentinaDatos la casa se llama contadoconliqui. Se usa el tipo vendedor."}
+  - {id: arg-riesgo-pais, source: argentinadatos, key: "finanzas/riesgo-pais", country: ARG, indicator: embi, category: Riesgo,
+     name: "Riesgo país (EMBI Argentina)", unit: "puntos básicos", frequency: D,
+     notes: "Fuente no oficial. ArgentinaDatos publica la serie del EMBI Argentina (J.P. Morgan), habitualmente a partir de Ámbito. No es un dato distribuido por J.P. Morgan."}
 
   # ---------- Mercados (no oficial) ----------
   - {id: mkt-sp500, source: yahoo, key: "^GSPC", country: USA, indicator: equity_index, category: Mercados,
@@ -139,3 +166,97 @@ compare:
   - {indicator: current_account, label: "Cuenta corriente"}
   - {indicator: trade_balance, label: "Balanza comercial"}
   - {indicator: reserves, label: "Reservas"}
+
+# Series calculadas a partir de otras ya guardadas. No tienen conector:
+# las recompute macro.derive después de cada ingesta.
+derived:
+  - id: arg-brecha-blue
+    formula: gap
+    inputs: {numerator: arg-dolar-blue, denominator: arg-tc-mayorista}
+    country: ARG
+    indicator: fx_gap
+    category: Indicadores derivados
+    name: "Brecha cambiaria: blue vs. A3500"
+    unit: "%"
+    frequency: D
+    notes: "((dólar blue vendedor / tipo de cambio mayorista A3500) - 1) x 100. El oficial es el A3500 del BCRA. Si ese día no hay A3500, se usa el último de hasta 7 días antes. El numerador es una fuente no oficial."
+  - id: arg-brecha-mep
+    formula: gap
+    inputs: {numerator: arg-dolar-mep, denominator: arg-tc-mayorista}
+    country: ARG
+    indicator: fx_gap
+    category: Indicadores derivados
+    name: "Brecha cambiaria: MEP vs. A3500"
+    unit: "%"
+    frequency: D
+    notes: "((dólar MEP vendedor / tipo de cambio mayorista A3500) - 1) x 100. El oficial es el A3500 del BCRA. Si ese día no hay A3500, se usa el último de hasta 7 días antes. El numerador es una fuente no oficial."
+  - id: arg-brecha-ccl
+    formula: gap
+    inputs: {numerator: arg-dolar-ccl, denominator: arg-tc-mayorista}
+    country: ARG
+    indicator: fx_gap
+    category: Indicadores derivados
+    name: "Brecha cambiaria: CCL vs. A3500"
+    unit: "%"
+    frequency: D
+    notes: "((dólar CCL vendedor / tipo de cambio mayorista A3500) - 1) x 100. El oficial es el A3500 del BCRA. Si ese día no hay A3500, se usa el último de hasta 7 días antes. El numerador es una fuente no oficial."
+  - id: arg-tasa-real-badlar
+    formula: fisher_exante
+    inputs: {rate: arg-badlar, expected_inflation: arg-rem-inflacion-12m}
+    country: ARG
+    indicator: real_rate
+    category: Indicadores derivados
+    name: "Tasa real ex ante BADLAR"
+    unit: "%"
+    frequency: D
+    notes: "Tasa real de Fisher: (1 + BADLAR TNA)/(1 + inflación esperada REM a 12 meses) - 1. Se usa la última mediana del REM con fecha igual o anterior. No es una resta simple: con inflación alta, i menos pi sobreestima el efecto. La encuesta del mes se guarda el día 1, así que en los primeros días del mes puede adelantarse un poco a la publicación."
+  - id: arg-tasa-real-tamar
+    formula: fisher_exante
+    inputs: {rate: arg-tamar, expected_inflation: arg-rem-inflacion-12m}
+    country: ARG
+    indicator: real_rate
+    category: Indicadores derivados
+    name: "Tasa real ex ante TAMAR"
+    unit: "%"
+    frequency: D
+    notes: "Tasa real de Fisher: (1 + TAMAR TNA)/(1 + inflación esperada REM a 12 meses) - 1. Se usa la última mediana del REM con fecha igual o anterior, hasta 100 días."
+  - id: arg-tasa-real-plazo-fijo
+    formula: fisher_exante
+    inputs: {rate: arg-tasa-plazo-fijo, expected_inflation: arg-rem-inflacion-12m}
+    country: ARG
+    indicator: real_rate
+    category: Indicadores derivados
+    name: "Tasa real ex ante de depósitos a 30 días"
+    unit: "%"
+    frequency: D
+    notes: "Tasa real de Fisher: (1 + tasa TNA de depósitos a 30 días)/(1 + inflación esperada REM a 12 meses) - 1. Se usa la última mediana del REM con fecha igual o anterior, hasta 100 días."
+  - id: arg-inflacion-anualizada
+    formula: annualize_mom
+    inputs: {cpi_mom: arg-inflacion-mensual}
+    country: ARG
+    indicator: cpi_annualized
+    category: Indicadores derivados
+    name: "Inflación mensual anualizada"
+    unit: "%"
+    frequency: M
+    notes: "((1 + inflación mensual/100) ^ 12 - 1) x 100, a partir del IPC mensual del BCRA. Es una anualización del mes, no la inflación de los últimos 12 meses."
+  - id: arg-inflacion-anualizada-3m
+    formula: annualize_3m
+    inputs: {cpi_mom: arg-inflacion-mensual}
+    country: ARG
+    indicator: cpi_annualized_3m
+    category: Indicadores derivados
+    name: "Inflación anualizada (3 meses)"
+    unit: "%"
+    frequency: M
+    notes: "Producto de las últimas 3 inflaciones mensuales, elevado a 4, menos 1. Solo se calcula si los tres meses son consecutivos. Fuente: IPC mensual del BCRA."
+  - id: arg-inflacion-ia-compuesta
+    formula: yoy_from_mom
+    inputs: {cpi_mom: arg-inflacion-mensual}
+    country: ARG
+    indicator: cpi_yoy_compounded
+    category: Indicadores derivados
+    name: "Inflación interanual (compuesta de mensuales)"
+    unit: "%"
+    frequency: M
+    notes: "Producto de las últimas 12 inflaciones mensuales, menos 1. Solo se calcula si los 12 meses son consecutivos. Debería acercarse al IPC interanual oficial del BCRA, que se publica aparte."

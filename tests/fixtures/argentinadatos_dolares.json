@@ -1,0 +1,9 @@
+[
+  {"casa": "blue", "compra": 1200, "venta": 1220, "fecha": "2024-01-02"},
+  {"casa": "oficial", "compra": 800, "venta": 820, "fecha": "2024-01-02"},
+  {"casa": "bolsa", "compra": 1000, "venta": 1010, "fecha": "2024-01-02"},
+  {"casa": "contadoconliqui", "compra": 1050, "venta": 1060, "fecha": "2024-01-02"},
+  {"casa": "blue", "compra": 1210, "venta": 1230, "fecha": "2024-01-03"},
+  {"casa": "bolsa", "compra": 1010, "venta": 1020, "fecha": "2024-01-03"},
+  {"casa": "blue", "compra": null, "venta": null, "fecha": "2024-01-04"}
+]

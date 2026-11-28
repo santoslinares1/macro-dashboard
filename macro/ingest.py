@@ -16,6 +16,7 @@ from datetime import date, timedelta
 from . import db
 from .catalog import Catalog, SeriesSpec, load_catalog
 from .connectors import REGISTRY, ConnectorUnavailable
+from . import derive
 from .normalize import normalize
 
 log = logging.getLogger("macro.ingest")
@@ -56,6 +57,13 @@ def run(
         if not specs:
             continue
 
+        if source_id == "derived":
+            continue
+        if source_id not in REGISTRY and not (connectors or {}).get(source_id):
+            log.error("fuente sin conector: %s", source_id)
+            totals["errors"] += 1
+            continue
+
         connector = (connectors or {}).get(source_id) or REGISTRY[source_id]()
         try:
             connector.check_available()
@@ -94,6 +102,17 @@ def run(
                 totals["series_ok"] += 1
                 log.info("%-28s %5d nuevas %4d revisadas  último dato %s",
                          s.id, stats["inserted"], stats["revised"], obs[-1].date)
+
+    # Las derivadas se calculan al final, con lo que quedó guardado en esta corrida.
+    d = derive.run(conn, catalog, series_ids=series_ids)
+    totals["inserted"] += d["inserted"]
+    totals["revised"] += d["revised"]
+    totals["errors"] += d["errors"]
+    totals["series_ok"] += d["series_ok"]
+    totals["skipped"] += d["skipped"]
+    totals["derived_ok"] = d["series_ok"]
+    for sid, msg in d.get("error_details") or []:
+        db.log_error(conn, run_id, sid, msg)
 
     db.finish_run(conn, run_id, totals["inserted"], totals["revised"], totals["errors"])
     totals["run_id"] = run_id
