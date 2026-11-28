@@ -209,6 +209,7 @@ def test_notify_telegram_and_email_and_job_summary(conn, catalog, tmp_path, monk
 
 def test_a_failing_channel_does_not_break_the_others(conn, catalog, monkeypatch):
     seeded(conn, catalog)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
     monkeypatch.setenv("TELEGRAM_BOT_TOKEN", "T")
     monkeypatch.setenv("TELEGRAM_CHAT_ID", "1")
     monkeypatch.setenv("SMTP_HOST", "smtp.test")
