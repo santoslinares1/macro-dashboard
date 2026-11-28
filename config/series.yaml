@@ -1,0 +1,141 @@
+# Catálogo de series. Sumar una serie de una fuente existente = agregar un bloque acá.
+#
+# Campos:
+#   id          identificador estable (se usa en URLs)
+#   source      id del conector (datos_gob_ar, bcra, worldbank, imf, fred, yahoo)
+#   key         identificador de la serie en la fuente
+#   indicator   concepto comparable entre países
+#   category    agrupación para la web
+#   unit        unidad final en la base
+#   frequency   D, M, Q o A
+#   scale       multiplicador para llevar el valor crudo a la unidad (default 1)
+#   forecast    true si entra al módulo de pronóstico
+
+sources:
+  datos_gob_ar:
+    short: "INDEC / datos.gob.ar"
+    name: "datos.gob.ar, Series de Tiempo (INDEC / Ministerio de Economía)"
+    url: "https://datos.gob.ar/series"
+    official: true
+  bcra:
+    short: "BCRA"
+    name: "Banco Central de la República Argentina, API Estadísticas v4"
+    url: "https://www.bcra.gob.ar/BCRAyVos/catalogo-de-APIs-banco-central.asp"
+    official: true
+  worldbank:
+    short: "Banco Mundial"
+    name: "Banco Mundial, World Development Indicators"
+    url: "https://data.worldbank.org/"
+    official: true
+  imf:
+    short: "FMI"
+    name: "FMI, World Economic Outlook (DataMapper)"
+    url: "https://www.imf.org/external/datamapper/"
+    official: true
+  fred:
+    short: "FRED"
+    name: "Reserva Federal de St. Louis, FRED"
+    url: "https://fred.stlouisfed.org/"
+    official: true
+  yahoo:
+    short: "Yahoo Finance"
+    name: "Yahoo Finance (vía yfinance)"
+    url: "https://finance.yahoo.com/"
+    official: false
+
+countries:
+  ARG: Argentina
+  BRA: Brasil
+  CHL: Chile
+  MEX: México
+  USA: Estados Unidos
+  WLD: Mundo
+
+series:
+  # ---------- Argentina: BCRA ----------
+  - {id: arg-reservas, source: bcra, key: "1", country: ARG, indicator: reserves_bcra, category: Sector externo,
+     name: "Reservas internacionales del BCRA", unit: "millones de USD", frequency: D, forecast: true}
+  - {id: arg-tc-mayorista, source: bcra, key: "5", country: ARG, indicator: fx_wholesale, category: Mercados,
+     name: "Tipo de cambio mayorista (Com. A3500)", unit: "ARS por USD", frequency: D}
+  - {id: arg-tc-minorista, source: bcra, key: "4", country: ARG, indicator: fx_retail, category: Mercados,
+     name: "Tipo de cambio minorista (promedio vendedor)", unit: "ARS por USD", frequency: D}
+  - {id: arg-badlar, source: bcra, key: "7", country: ARG, indicator: badlar, category: Tasas,
+     name: "Tasa BADLAR bancos privados", unit: "% TNA", frequency: D}
+  - {id: arg-tamar, source: bcra, key: "44", country: ARG, indicator: tamar, category: Tasas,
+     name: "Tasa TAMAR bancos privados", unit: "% TNA", frequency: D}
+  - {id: arg-inflacion-mensual, source: bcra, key: "27", country: ARG, indicator: cpi_mom, category: Precios,
+     name: "Inflación mensual (IPC)", unit: "%", frequency: M, forecast: true}
+  - {id: arg-inflacion-interanual, source: bcra, key: "28", country: ARG, indicator: cpi_yoy_monthly, category: Precios,
+     name: "Inflación interanual (IPC)", unit: "%", frequency: M}
+  - {id: arg-rem-inflacion-12m, source: bcra, key: "29", country: ARG, indicator: cpi_expectations, category: Precios,
+     name: "Expectativa de inflación a 12 meses (REM, mediana)", unit: "%", frequency: M}
+  - {id: arg-base-monetaria, source: bcra, key: "15", country: ARG, indicator: monetary_base, category: Dinero,
+     name: "Base monetaria", unit: "millones de ARS", frequency: D}
+
+  # ---------- Argentina: datos.gob.ar ----------
+  - {id: arg-emae-desest, source: datos_gob_ar, key: "143.3_NO_PR_2004_A_31", country: ARG, indicator: activity_index, category: Actividad,
+     name: "EMAE desestacionalizado (base 2004)", unit: "índice 2004=100", frequency: M, forecast: true}
+  - {id: arg-ipc-nucleo-yoy, source: datos_gob_ar, key: "148.3_INUCLEONAL_DICI_M_19:percent_change_a_year_ago", country: ARG, indicator: core_cpi_yoy, category: Precios,
+     name: "Inflación núcleo interanual (IPC Núcleo Nacional)", unit: "%", frequency: M, scale: 100}
+  - {id: arg-desocupacion, source: datos_gob_ar, key: "42.3_EPH_PUNTUATAL_0_M_30", country: ARG, indicator: unemployment_quarterly, category: Trabajo,
+     name: "Tasa de desocupación (EPH)", unit: "%", frequency: Q, scale: 100}
+  - {id: arg-saldo-comercial, source: datos_gob_ar, key: "74.3_ISC_0_M_19", country: ARG, indicator: trade_balance_monthly, category: Sector externo,
+     name: "Saldo comercial de bienes (ICA)", unit: "millones de USD", frequency: M, forecast: true}
+
+  # ---------- Mercados (no oficial) ----------
+  - {id: mkt-sp500, source: yahoo, key: "^GSPC", country: USA, indicator: equity_index, category: Mercados,
+     name: "S&P 500", unit: "puntos", frequency: D}
+  - {id: mkt-bovespa, source: yahoo, key: "^BVSP", country: BRA, indicator: equity_index, category: Mercados,
+     name: "Ibovespa", unit: "puntos", frequency: D}
+  - {id: mkt-oro, source: yahoo, key: "GC=F", country: WLD, indicator: gold, category: Commodities,
+     name: "Oro (futuro COMEX)", unit: "USD por onza", frequency: D}
+  - {id: mkt-petroleo-wti, source: yahoo, key: "CL=F", country: WLD, indicator: oil_wti, category: Commodities,
+     name: "Petróleo WTI (futuro NYMEX)", unit: "USD por barril", frequency: D}
+  - {id: mkt-soja, source: yahoo, key: "ZS=F", country: WLD, indicator: soybean, category: Commodities,
+     name: "Soja (futuro CBOT)", unit: "centavos de USD por bushel", frequency: D}
+
+  # ---------- Estados Unidos: FRED (solo si hay FRED_API_KEY) ----------
+  - {id: usa-fed-funds, source: fred, key: "FEDFUNDS", country: USA, indicator: policy_rate_us, category: Tasas,
+     name: "Tasa de fondos federales (Fed)", unit: "%", frequency: M}
+  - {id: usa-treasury-10y, source: fred, key: "DGS10", country: USA, indicator: treasury_10y, category: Tasas,
+     name: "Bono del Tesoro a 10 años", unit: "%", frequency: D}
+  - {id: usa-cpi-yoy, source: fred, key: "CPIAUCSL:pc1", country: USA, indicator: cpi_yoy_monthly, category: Precios,
+     name: "Inflación interanual (CPI-U)", unit: "%", frequency: M}
+
+# Indicadores que se expanden a todos los países de la lista.
+multi_country:
+  countries: [ARG, BRA, CHL, MEX, USA]
+  indicators:
+    - {source: imf, key: NGDP_RPCH, indicator: gdp_growth, category: Actividad,
+       name: "Crecimiento del PIB real", unit: "% anual", frequency: A,
+       notes: "FMI WEO. El último año puede ser una estimación."}
+    - {source: imf, key: PCPIPCH, indicator: inflation_avg, category: Precios,
+       name: "Inflación promedio anual", unit: "% anual", frequency: A,
+       notes: "FMI WEO. El último año puede ser una estimación."}
+    - {source: imf, key: LUR, indicator: unemployment, category: Trabajo,
+       name: "Tasa de desempleo", unit: "% de la población activa", frequency: A,
+       notes: "FMI WEO. El último año puede ser una estimación."}
+    - {source: imf, key: GGXWDG_NGDP, indicator: gov_debt, category: Fiscal,
+       name: "Deuda bruta del gobierno general", unit: "% del PIB", frequency: A,
+       notes: "FMI WEO. El último año puede ser una estimación."}
+    - {source: imf, key: BCA_NGDPD, indicator: current_account, category: Sector externo,
+       name: "Cuenta corriente", unit: "% del PIB", frequency: A,
+       notes: "FMI WEO. El último año puede ser una estimación."}
+    - {source: worldbank, key: FP.CPI.TOTL.ZG, indicator: inflation_cpi_wb, category: Precios,
+       name: "Inflación, precios al consumidor", unit: "% anual", frequency: A}
+    - {source: worldbank, key: NY.GDP.MKTP.KD.ZG, indicator: gdp_growth_wb, category: Actividad,
+       name: "Crecimiento del PIB (Banco Mundial)", unit: "% anual", frequency: A}
+    - {source: worldbank, key: FI.RES.TOTL.CD, indicator: reserves, category: Sector externo,
+       name: "Reservas totales (incluye oro)", unit: "miles de millones de USD", frequency: A, scale: 1.0e-9}
+    - {source: worldbank, key: NE.RSB.GNFS.ZS, indicator: trade_balance, category: Sector externo,
+       name: "Balanza de bienes y servicios", unit: "% del PIB", frequency: A}
+
+# Filas de la tabla comparativa entre países (indicador -> etiqueta).
+compare:
+  - {indicator: gdp_growth, label: "Crecimiento del PIB"}
+  - {indicator: inflation_avg, label: "Inflación promedio"}
+  - {indicator: unemployment, label: "Desempleo"}
+  - {indicator: gov_debt, label: "Deuda pública"}
+  - {indicator: current_account, label: "Cuenta corriente"}
+  - {indicator: trade_balance, label: "Balanza comercial"}
+  - {indicator: reserves, label: "Reservas"}
