@@ -10,7 +10,7 @@ Réplica a escala chica de un agregador de datos macroeconómicos tipo Trading E
 - Mostrar cada serie con su fuente, link al original, unidad, frecuencia y fecha del último dato.
 - Comparar países con el mismo indicador.
 - Pronosticar algunas series con modelos estadísticos simples y medir qué tan bien predicen.
-- Que se levante en una computadora con un solo comando.
+- Que se levante en una computadora con dos comandos (`make setup` y `make run`).
 
 **No objetivos**
 - Datos en tiempo real o intradiarios.
@@ -30,7 +30,7 @@ Réplica a escala chica de un agregador de datos macroeconómicos tipo Trading E
 **No funcionales**
 - **Idempotencia:** correr la ingesta dos veces seguidas no duplica ni rompe nada.
 - **Tolerancia a fallas:** si una fuente se cae, el resto se actualiza igual y queda registrado el error.
-- **Trazabilidad:** cada corrida queda en una tabla con filas insertadas, actualizadas, revisadas y errores.
+- **Trazabilidad:** cada corrida queda en una tabla con filas insertadas, revisadas y errores, y cada error con la serie que lo causó.
 - **Respeto a las fuentes:** límite de requests por segundo y reintentos con backoff.
 - **Portabilidad:** SQLite por defecto, SQL estándar para pasar a Postgres sin reescribir.
 - **Rendimiento:** respuestas de la API por debajo de 100 ms con la base local.
@@ -78,12 +78,14 @@ flowchart LR
 - **Orquestador** (`macro/ingest.py`): recorre el catálogo agrupado por fuente, decide el rango a pedir, llama al conector, normaliza, hace el upsert y registra la corrida.
 
 ### 4.2 Almacenamiento
-SQLite en `data/macro.db`. Todo el acceso pasa por `macro/db.py` con SQL estándar (`INSERT ... ON CONFLICT DO UPDATE`), que funciona igual en Postgres.
+SQLite en `data/macro.db`. Todo el acceso pasa por `macro/db.py` con SQL estándar (`INSERT ... ON CONFLICT DO UPDATE`), que funciona igual en Postgres. Los cambios de esquema se aplican con una lista de migraciones mínimas (`ALTER TABLE ... ADD COLUMN`) al iniciar.
 
 ### 4.3 API
 FastAPI con dos caras sobre la misma capa de consultas:
 - `/api/...`: JSON para cualquier cliente. Documentación automática en `/docs`.
 - Páginas HTML renderizadas en el servidor con Jinja2.
+
+Las dos usan `macro/queries.py`, que calcula el último dato contra el anterior (en puntos porcentuales para tasas y en porcentaje para niveles) y hace la búsqueda sin distinguir tildes.
 
 ### 4.4 Frontend
 HTML renderizado en el servidor, CSS propio y Chart.js servido localmente para los gráficos. No hay build de JavaScript.
@@ -92,7 +94,13 @@ HTML renderizado en el servidor, CSS propio y Chart.js servido localmente para l
 Un workflow de GitHub Actions corre todos los días a las 10:00 UTC (7:00 en Argentina): instala dependencias, corre la ingesta incremental, recalcula los pronósticos, corre los tests y commitea la base si cambió. También se puede disparar a mano.
 
 ### 4.6 Pronóstico
-`macro/forecast.py` toma series mensuales seleccionadas, prueba ETS (Holt con tendencia amortiguada) y ARIMA(1,1,1), y elige el que tenga menor error en un backtest de origen móvil. Guarda el pronóstico a 6 meses con intervalo del 80 % y las métricas del backtest comparadas contra un modelo ingenuo (repetir el último valor). En la web se muestra siempre con la etiqueta "Modelo, no es dato oficial".
+`macro/forecast.py` toma las series marcadas con `forecast: true` (reservas, inflación mensual, EMAE y saldo comercial), las lleva a frecuencia mensual (las diarias, al último dato de cada mes completo) y usa los últimos 10 años.
+
+- **Modelos:** ETS (Holt con tendencia amortiguada) y ARIMA(1,1,1).
+- **Backtest de origen móvil:** en cada uno de los últimos 24 meses entrena solo con los datos anteriores y pronostica un mes. Se calcula MAE y MAPE, y también el MAE de un modelo ingenuo (repetir el último valor).
+- **Selección:** gana el modelo con menor MAE. Como se elige y se reporta sobre la misma ventana, el error reportado es algo optimista. Con más tiempo, se separaría una ventana de validación y otra de prueba.
+- **Intervalos:** empíricos, con el cuantil 80 % de los errores absolutos del backtest, ensanchados con la raíz del horizonte. No asumen normalidad ni dependen de residuos dentro de muestra, que en series con quiebres (Argentina 2023-24) dan rangos poco realistas.
+- **Salida:** pronóstico a 6 meses en `forecasts` y métricas en `forecast_metrics`. En la web se muestra con la etiqueta "Modelo estadístico, no es un dato oficial" y con la mejora contra el ingenuo, aunque sea negativa.
 
 ## 5. Modelo de datos
 
@@ -107,6 +115,7 @@ erDiagram
     sources {
         text id PK
         text name
+        text short
         text url
         int official
     }
@@ -123,6 +132,8 @@ erDiagram
         real scale
         text source_url
         text notes
+        int forecast
+        int active
         text last_date
         text updated_at
     }
@@ -150,6 +161,7 @@ erDiagram
         real mae
         real mape
         real naive_mae
+        int selected
         text created_at
     }
     ingestion_runs {
@@ -158,7 +170,6 @@ erDiagram
         text finished_at
         text mode
         int inserted
-        int updated
         int revised
         int errors
     }
@@ -172,6 +183,7 @@ erDiagram
 - **Clave natural** de una observación: `(series_id, date)`. Es lo que hace idempotente al upsert.
 - `indicator` agrupa series comparables entre países (por ejemplo `gdp_growth`).
 - `revision_count` cuenta cuántas veces cambió un valor ya guardado.
+- `active = 0` marca series que salieron del catálogo. Sus datos no se borran.
 
 ## 6. Flujo de datos
 
@@ -187,7 +199,7 @@ erDiagram
 ## 7. Estrategia de actualización
 
 - **Incremental:** se pide desde `last_date` menos una ventana de revisión según frecuencia (diaria 30 días, mensual 12 meses, trimestral 8 trimestres). Las anuales de Banco Mundial y FMI se piden completas porque son pocas filas y se revisan seguido.
-- **Carga completa:** `--full` ignora `last_date` y pide desde 2000.
+- **Carga completa:** `--full` ignora `last_date` y pide desde `MACRO_FULL_LOAD_START` (2010 por defecto) en las fuentes que aceptan rango de fechas (BCRA, Yahoo, FRED). datos.gob.ar, Banco Mundial y FMI devuelven la historia completa de la serie.
 - **Upsert idempotente:** `INSERT ... ON CONFLICT(series_id, date) DO UPDATE` solo cuando el valor cambió. Si cambió, suma uno a `revision_count`.
 - **Reintentos:** hasta 4 intentos con backoff exponencial (1, 2, 4 s) ante timeouts, 429 y 5xx. Un 4xx distinto de 429 no se reintenta.
 - **Rate limit:** intervalo mínimo entre requests por conector (por ejemplo 0,3 s para datos.gob.ar).
@@ -195,7 +207,7 @@ erDiagram
 
 ## 8. Caché
 
-- **En proceso:** las consultas pesadas (inicio, comparación, listado) se guardan en un diccionario con TTL de 10 minutos. La clave incluye el id de la última corrida de ingesta, así que una ingesta nueva invalida todo sin coordinación.
+- **En proceso:** las consultas pesadas (comparación y listado o búsqueda) se guardan en un diccionario con TTL de 10 minutos. La clave incluye el archivo de la base, el id de la última corrida de ingesta y la fecha del último pronóstico, así que una ingesta nueva invalida todo sin coordinación.
 - **HTTP:** la API responde con `Cache-Control: public, max-age=300`. Con los datos actualizados una vez por día, alcanza.
 - **A escala:** reemplazar el diccionario por Redis y poner un CDN delante de las respuestas JSON.
 
@@ -214,7 +226,7 @@ erDiagram
 | Etapa | Series | Cambios |
 |---|---|---|
 | Hoy | 50 a 100 | SQLite, un proceso, cron diario en GitHub Actions, base commiteada en el repo. |
-| 1 | ~1.000 | Postgres administrado. La base sale del repo. Ingesta en paralelo por fuente con un pool de workers. Catálogo en la base en vez de YAML. |
+| 1 | ~1.000 | Postgres administrado. La base sale del repo. Ingesta en paralelo por fuente con un pool de workers. Catálogo en la base en vez de YAML. Búsqueda en SQL en vez de filtrar en memoria. |
 | 2 | ~10.000 | Cola de tareas (Celery o RQ) con una tarea por serie y prioridad según frecuencia. Calendario de publicación por fuente para pedir solo cuando hay dato nuevo. Redis para caché. Índices por `(series_id, date)` y particionado por año. |
 | 3 | ~50.000 | TimescaleDB o ClickHouse para observaciones, metadata en Postgres. Búsqueda con full text (Postgres `tsvector` u OpenSearch). API detrás de CDN. Monitoreo de frescura con alertas. Equipo de curaduría para el catálogo. |
 
@@ -237,10 +249,10 @@ Lo que no cambia en ninguna etapa: el contrato del conector, la clave natural de
 
 ## 12. Roadmap
 
-1. **MVP (hecho):** 6 fuentes, catálogo YAML, ingesta incremental, API, web, pronóstico con backtest, cron diario, tests.
+1. **MVP (hecho):** 6 fuentes, 63 series (66 con FRED), catálogo YAML, ingesta incremental, API con descarga CSV, web, pronóstico con backtest, cron diario, 54 tests.
 2. Calendario de publicaciones (cuándo sale cada dato) y vista "próximos datos".
 3. Series derivadas calculadas en la base (variación interanual, tipo de cambio real, brecha cambiaria).
-4. Exportar a CSV y Excel desde cada serie.
+4. Exportar a Excel y descargar varias series juntas.
 5. Postgres y despliegue (Render o Fly.io) con la base fuera del repo.
 6. Más fuentes: OCDE, BCB (Brasil), Banco Central de Chile, Banxico.
 7. Alertas por mail cuando sale un dato.
