@@ -52,7 +52,7 @@ function seriesChart(canvas, obs, fc, unit, freq, rangesEl) {
     }
     const labels = data.map((o) => label(o.date, freq));
     const hist = data.map((o) => o.value);
-    const datasets = [{ label: 'Dato oficial', data: hist, borderColor: PALETTE[0], backgroundColor: 'rgba(31,111,235,.08)',
+    const datasets = [{ label: 'Serie', data: hist, borderColor: PALETTE[0], backgroundColor: 'rgba(31,111,235,.08)',
       borderWidth: 2, pointRadius: data.length > 80 ? 0 : 2, fill: true, tension: .15 }];
     if (fc.length) {
       fc.forEach((p) => labels.push(label(p.date, fcFreq)));

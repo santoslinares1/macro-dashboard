@@ -69,22 +69,28 @@
     <h2>Metadatos</h2>
     <dl class="meta">
       <dt>Fuente</dt><dd>{{ s.source_name }}</dd>
-      <dt>Serie original</dt><dd><a href="{{ s.source_url }}" target="_blank" rel="noopener">{{ s.source_key }} ↗</a></dd>
+      {% if s.source_url %}<dt>Serie original</dt><dd><a href="{{ s.source_url }}" target="_blank" rel="noopener">{{ s.source_key }} ↗</a></dd>{% endif %}
       <dt>Unidad</dt><dd>{{ s.unit }}</dd>
       <dt>Frecuencia</dt><dd>{{ freq_label[s.frequency] }}</dd>
       <dt>Id interno</dt><dd><code>{{ s.id }}</code></dd>
       <dt>Actualizada</dt><dd>{{ s.updated_at[:16].replace('T', ' ') if s.updated_at }} UTC</dd>
+      {% if formula %}<dt>Fórmula</dt><dd><code>{{ formula }}</code></dd>{% endif %}
+      {% if inputs %}
+      <dt>Insumos</dt>
+      <dd>{% for i in inputs %}<div><a href="/serie/{{ i.id }}">{{ i.name }}</a> <span class="muted">({{ i.role }})</span></div>{% endfor %}</dd>
+      {% endif %}
       {% if s.notes %}<dt>Notas</dt><dd>{{ s.notes }}</dd>{% endif %}
-      {% if not s.official %}<dt>Aviso</dt><dd>Fuente no oficial, sin garantías de exactitud.</dd>{% endif %}
+      {% if s.source_id == 'derived' %}<dt>Aviso</dt><dd>Serie calculada en esta base, no es un dato publicado por la fuente original.</dd>
+      {% elif not s.official %}<dt>Aviso</dt><dd>Fuente no oficial, sin garantías de exactitud.</dd>{% endif %}
     </dl>
   </div>
   {% if related %}
   <div>
-    <h2>Mismo indicador en otros países</h2>
+    <h2>Otras series de este indicador</h2>
     <table class="table">
       <tbody>
       {% for r in related %}
-        <tr><td><a href="/serie/{{ r.id }}">{{ countries.get(r.country, r.country) }}</a></td>
+        <tr><td><a href="/serie/{{ r.id }}">{{ r.name }}</a></td>
             <td class="num">{{ r.last.value|num if r.last }}</td><td class="muted">{{ r.last.date|fdate(r.frequency) if r.last }}</td></tr>
       {% endfor %}
       </tbody>

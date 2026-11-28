@@ -5,7 +5,7 @@
 <section class="hero">
   <div>
     <h1>Indicadores macroeconómicos</h1>
-    <p>{{ n_series }} series de fuentes oficiales para Argentina, Brasil, Chile, México y Estados Unidos, actualizadas todos los días.</p>
+    <p>{{ n_series }} series de Argentina, Brasil, Chile, México y Estados Unidos, actualizadas todos los días. La mayoría sale de fuentes oficiales; las brechas, el dólar blue/MEP/CCL y el riesgo país se apoyan en una fuente no oficial, y hay indicadores calculados a partir de otras series.</p>
   </div>
   {% if last_run %}
   <div class="hero-meta">Última actualización<br><strong>{{ last_run.finished_at[:16].replace('T', ' ') if last_run.finished_at else 'en curso' }} UTC</strong></div>
@@ -16,6 +16,20 @@
 <div class="grid cards">
   {% for s in highlights %}{{ card(s) }}{% endfor %}
 </div>
+
+{% if derived %}
+<h2>Indicadores derivados</h2>
+<p class="muted">Brechas contra el tipo de cambio mayorista A3500 del BCRA, tasas reales ex ante con la inflación esperada del REM, inflación anualizada a partir del IPC mensual y riesgo país. Las brechas y el riesgo país usan ArgentinaDatos, una fuente no oficial. Las tasas reales y la inflación anualizada se calculan con datos del BCRA, y se rotulan como calculados, no como un dato publicado por el Banco Central.</p>
+<div class="grid cards">
+  {% for s in derived %}{{ card(s) }}{% endfor %}
+</div>
+{% for ch in derived_charts %}
+<section class="panel">
+  <div class="panel-head"><h2>{{ ch.title }} <small class="muted">{{ ch.unit }} · desde 2018</small></h2></div>
+  <div class="chart-box"><canvas id="derived-{{ loop.index }}"></canvas></div>
+</section>
+{% endfor %}
+{% endif %}
 
 <h2>Mercados y commodities</h2>
 <div class="grid cards">
@@ -47,5 +61,11 @@
   </tbody>
 </table>
 </div>
-<script>document.querySelectorAll('canvas.spark').forEach(drawSpark);</script>
+<script>
+  document.querySelectorAll('canvas.spark').forEach(drawSpark);
+  {% for ch in derived_charts %}
+  compareChart(document.getElementById("derived-{{ loop.index }}"), {{ ch.data|tojson }},
+               {{ ch.ids|tojson }}, {{ ch.ids|tojson }}, {{ ch.labels|tojson }});
+  {% endfor %}
+</script>
 {% endblock %}

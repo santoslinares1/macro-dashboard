@@ -15,6 +15,8 @@ def client(tmp_path, monkeypatch, catalog):
     db.upsert_observations(conn, "arg-reservas", [Observation("2026-11-24", 100.0), Observation("2026-11-25", 110.0)])
     db.upsert_observations(conn, "arg-inflacion-mensual", [Observation("2026-09-01", 1.9), Observation("2026-10-01", 2.2)])
     db.upsert_observations(conn, "bra-gdp-growth", [Observation("2025-01-01", 2.3)])
+    db.upsert_observations(conn, "arg-brecha-blue", [Observation("2026-11-25", 6.0)])
+    db.upsert_observations(conn, "arg-riesgo-pais", [Observation("2026-11-26", 1067.0)])
     conn.close()
     from macro.web.app import app
 
@@ -23,7 +25,7 @@ def client(tmp_path, monkeypatch, catalog):
 
 def test_health(client):
     r = client.get("/api/health")
-    assert r.status_code == 200 and r.json()["observations"] == 5
+    assert r.status_code == 200 and r.json()["observations"] == 7
 
 
 def test_series_detail_change_kinds(client):
@@ -57,6 +59,16 @@ def test_404s(client):
 def test_pages_render(client, path):
     r = client.get(path)
     assert r.status_code == 200 and "Macro Dashboard" in r.text
+
+
+def test_derived_endpoint_and_home_section(client):
+    rows = client.get("/api/derived").json()
+    ids = [s["id"] for s in rows]
+    assert "arg-brecha-blue" in ids and "arg-riesgo-pais" in ids
+    assert client.get("/api/series/arg-brecha-blue").json()["formula"] == "gap"
+    home = client.get("/").text
+    assert "Indicadores derivados" in home
+    assert "Calculado" in home
 
 
 def test_search_ignores_accents(client):

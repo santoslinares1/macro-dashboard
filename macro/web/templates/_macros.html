@@ -1,5 +1,6 @@
 {% macro badge(s) -%}
-  {% if not s.official %}<span class="badge warn" title="Fuente no oficial">No oficial</span>{% endif %}
+  {% if s.source_id == 'derived' %}<span class="badge model" title="Calculado a partir de otras series de esta base">Calculado</span>
+  {% elif not s.official %}<span class="badge warn" title="Fuente no oficial">No oficial</span>{% endif %}
 {%- endmacro %}
 
 {% macro delta(s) -%}

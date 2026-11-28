@@ -33,6 +33,17 @@ HIGHLIGHTS = [
     "arg-tamar", "arg-emae-desest", "arg-desocupacion", "arg-saldo-comercial",
 ]
 MARKETS = ["mkt-sp500", "mkt-bovespa", "mkt-oro", "mkt-petroleo-wti", "mkt-soja", "arg-tc-minorista"]
+DERIVED = [
+    "arg-brecha-blue", "arg-brecha-mep", "arg-brecha-ccl",
+    "arg-tasa-real-badlar", "arg-tasa-real-tamar", "arg-tasa-real-plazo-fijo",
+    "arg-inflacion-anualizada", "arg-inflacion-anualizada-3m", "arg-inflacion-ia-compuesta",
+    "arg-riesgo-pais",
+]
+DERIVED_CHARTS = [
+    ("Brecha cambiaria contra el A3500", "%", ["arg-brecha-blue", "arg-brecha-mep", "arg-brecha-ccl"]),
+    ("Tasas reales ex ante (Fisher, vs. REM)", "%", ["arg-tasa-real-badlar", "arg-tasa-real-tamar", "arg-tasa-real-plazo-fijo"]),
+    ("Inflación anualizada", "%", ["arg-inflacion-anualizada", "arg-inflacion-anualizada-3m", "arg-inflacion-ia-compuesta"]),
+]
 COUNTRIES = ("ARG", "BRA", "CHL", "MEX", "USA")
 FREQ_LABEL = {"D": "Diaria", "M": "Mensual", "Q": "Trimestral", "A": "Anual"}
 MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
@@ -116,6 +127,10 @@ def api_series_detail(series_id: str, conn=Depends(get_conn)):
     s = queries.get_series(conn, series_id)
     if not s:
         raise HTTPException(404, "serie inexistente")
+    spec = catalog.get(series_id)
+    if spec and spec.formula:
+        s["formula"] = spec.formula
+        s["inputs"] = dict(spec.inputs)
     return s
 
 
@@ -168,6 +183,21 @@ def api_runs(conn=Depends(get_conn)):
     return queries.runs(conn)
 
 
+@app.get("/api/derived", tags=["series"])
+def api_derived(conn=Depends(get_conn)):
+    """Series calculadas a partir de otras series, más el riesgo país (ingestado, no oficial)."""
+    out = []
+    for sid in DERIVED:
+        s = queries.get_series(conn, sid)
+        if s and s.get("last"):
+            spec = catalog.get(sid)
+            if spec:
+                s["formula"] = spec.formula or None
+                s["inputs"] = dict(spec.inputs)
+            out.append(s)
+    return out
+
+
 # ---------- páginas ----------
 
 def _cards(conn, ids):
@@ -183,9 +213,20 @@ def _cards(conn, ids):
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
 def home(request: Request, conn=Depends(get_conn)):
     last_run = conn.execute("SELECT * FROM ingestion_runs ORDER BY id DESC LIMIT 1").fetchone()
+    charts = []
+    for title, unit, ids in DERIVED_CHARTS:
+        series = [queries.get_series(conn, i) for i in ids]
+        series = [s for s in series if s and s.get("last")]
+        if not series:
+            continue
+        data = {s["id"]: queries.observations(conn, s["id"], start="2018-01-01") for s in series}
+        charts.append({"title": title, "unit": unit, "ids": [s["id"] for s in series],
+                       "labels": {s["id"]: s["name"] for s in series}, "data": data})
     return templates.TemplateResponse(request, "home.html", {
         "highlights": _cards(conn, HIGHLIGHTS),
         "markets": _cards(conn, MARKETS),
+        "derived": _cards(conn, DERIVED),
+        "derived_charts": charts,
         "compare": queries.compare(conn, queries.catalog_tuple(catalog), COUNTRIES),
         "compare_countries": COUNTRIES,
         "n_series": len(queries.list_series(conn)),
@@ -211,9 +252,16 @@ def series_page(request: Request, series_id: str, conn=Depends(get_conn)):
         raise HTTPException(404, "serie inexistente")
     obs = queries.observations(conn, series_id)
     related = [r for r in queries.indicator_series(conn, s["indicator"]) if r["id"] != series_id]
+    spec = catalog.get(series_id)
+    inputs = []
+    if spec and spec.inputs:
+        for role, sid in spec.inputs:
+            parent = queries.get_series(conn, sid) or {"id": sid, "name": sid}
+            inputs.append({"role": role, **parent})
     return templates.TemplateResponse(request, "series.html", {
         "s": s, "obs": obs, "fc": queries.forecast(conn, series_id), "related": related,
         "n_obs": len(obs), "first_date": obs[0]["date"] if obs else None,
+        "formula": spec.formula if spec else "", "inputs": inputs,
     })
 
 

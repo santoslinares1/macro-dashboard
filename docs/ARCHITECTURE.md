@@ -10,6 +10,7 @@ Réplica a escala chica de un agregador de datos macroeconómicos tipo Trading E
 - Mostrar cada serie con su fuente, link al original, unidad, frecuencia y fecha del último dato.
 - Comparar países con el mismo indicador.
 - Pronosticar algunas series con modelos estadísticos simples y medir qué tan bien predicen.
+- Calcular indicadores derivados (brecha cambiaria, tasa real ex ante, inflación anualizada) a partir de series ya guardadas, y mostrarlos en la web y en la API.
 - Que se levante en una computadora con dos comandos (`make setup` y `make run`).
 
 **No objetivos**
@@ -26,6 +27,7 @@ Réplica a escala chica de un agregador de datos macroeconómicos tipo Trading E
 3. API REST para listar, buscar y leer series, observaciones, comparaciones y pronósticos.
 4. Web con: inicio con indicadores destacados, buscador, página por serie con gráfico histórico, último dato contra el anterior, tabla comparativa por país y página de estado de la ingesta.
 5. Pronóstico con backtest para un subconjunto de series.
+6. Series derivadas declaradas en el catálogo, recalculadas en cada ingesta, sin inventar valores faltantes.
 
 **No funcionales**
 - **Idempotencia:** correr la ingesta dos veces seguidas no duplica ni rompe nada.
@@ -47,12 +49,14 @@ flowchart LR
         A4[FMI DataMapper]
         A5[FRED<br/>opcional]
         A6[Yahoo Finance<br/>no oficial]
+        A7[ArgentinaDatos<br/>no oficial]
     end
 
     subgraph Ingesta
         C[Conectores<br/>uno por fuente]
         N[Normalización<br/>fechas, unidades, nulos]
         U[Upsert idempotente]
+        D[Derivación<br/>brecha, tasa real, infl. anualizada]
     end
 
     S[(SQLite<br/>Postgres-ready)]
@@ -61,7 +65,8 @@ flowchart LR
     W[Web<br/>Jinja + Chart.js]
     GH[GitHub Actions<br/>cron diario]
 
-    A1 & A2 & A3 & A4 & A5 & A6 --> C --> N --> U --> S
+    A1 & A2 & A3 & A4 & A5 & A6 & A7 --> C --> N --> U --> S
+    S --> D --> S
     S --> F --> S
     S --> API --> W
     GH -. dispara .-> C
@@ -75,7 +80,8 @@ flowchart LR
 - **Conectores** (`macro/connectors/`): una clase por fuente que hereda de `Connector`. Cada una sabe pedir datos a su API y devolver una lista de `Observation(date, value)` por serie. Se registran en un diccionario, así que sumar una fuente nueva es escribir una clase y una línea de registro. Los conectores que permiten pedir varias series juntas (Banco Mundial, FMI) implementan `fetch_many` para hacer un request por indicador y no uno por país.
 - **Cliente HTTP compartido**: timeout, reintentos con backoff exponencial ante errores de red, 429 y 5xx, y un límite de requests por segundo por fuente.
 - **Normalización** (`macro/normalize.py`): fechas al inicio del período según la frecuencia, aplicación de escala (por ejemplo, 0,079 a 7,9 %), descarte de nulos y no numéricos, deduplicación por fecha.
-- **Orquestador** (`macro/ingest.py`): recorre el catálogo agrupado por fuente, decide el rango a pedir, llama al conector, normaliza, hace el upsert y registra la corrida.
+- **Orquestador** (`macro/ingest.py`): recorre el catálogo agrupado por fuente, decide el rango a pedir, llama al conector, normaliza, hace el upsert y registra la corrida. Al final llama a `macro.derive` para recalcular las series derivadas.
+- **Derivación** (`macro/derive.py`): lee observaciones ya guardadas y escribe series nuevas con el mismo upsert idempotente. Las fórmulas y los insumos se declaran en `config/series.yaml` bajo `derived:`. No hay conector para la fuente lógica `derived`. Si falta un insumo, esa fecha o esa serie se omite; no se interpola ni se rellena.
 
 ### 4.2 Almacenamiento
 SQLite en `data/macro.db`. Todo el acceso pasa por `macro/db.py` con SQL estándar (`INSERT ... ON CONFLICT DO UPDATE`), que funciona igual en Postgres. Los cambios de esquema se aplican con una lista de migraciones mínimas (`ALTER TABLE ... ADD COLUMN`) al iniciar.
@@ -101,6 +107,22 @@ Un workflow de GitHub Actions corre todos los días a las 10:00 UTC (7:00 en Arg
 - **Selección:** gana el modelo con menor MAE. Como se elige y se reporta sobre la misma ventana, el error reportado es algo optimista. Con más tiempo, se separaría una ventana de validación y otra de prueba.
 - **Intervalos:** empíricos, con el cuantil 80 % de los errores absolutos del backtest, ensanchados con la raíz del horizonte. No asumen normalidad ni dependen de residuos dentro de muestra, que en series con quiebres (Argentina 2023-24) dan rangos poco realistas.
 - **Salida:** pronóstico a 6 meses en `forecasts` y métricas en `forecast_metrics`. En la web se muestra con la etiqueta "Modelo estadístico, no es un dato oficial" y con la mejora contra el ingenuo, aunque sea negativa.
+
+### 4.7 Indicadores derivados
+Se calculan después de cada ingesta (y por lo tanto también en el cron diario) a partir de series ya guardadas. Quedan en la misma tabla `observations`, con `source_id = derived`. En la web se ven en "Indicadores derivados" y en la API en `/api/derived` y como series normales.
+
+**Brecha cambiaria.** `((cotización vendedora / A3500) - 1) x 100`. El denominador es siempre el tipo de cambio mayorista Com. A3500 del BCRA (`arg-tc-mayorista`). El numerador es el dólar blue, el MEP (casa `bolsa`) o el CCL (casa `contadoconliqui`), ingeridos desde [ArgentinaDatos](https://argentinadatos.com/), una API no oficial que agrega cotizaciones, en general a partir de Ámbito. Si un día no hay A3500, se usa el último valor de hasta 7 días antes. Si el rezago es mayor, ese punto no se calcula. Historia útil: blue desde 2011, CCL desde 2013, MEP desde octubre de 2018.
+
+**Tasa real ex ante.** Fórmula de Fisher: `(1 + i)/(1 + π^e) - 1`, no una resta simple. `i` es la TNA del día (BADLAR, TAMAR o depósitos a 30 días, todas del BCRA). `π^e` es la última mediana del REM de inflación esperada a 12 meses (variable 29 del BCRA, `arg-rem-inflacion-12m`) con fecha igual o anterior, hasta 100 días. El REM se pudo obtener de la API del BCRA; no hizo falta una alternativa ex post. La encuesta del mes se guarda el día 1, así que en los primeros días del mes el cálculo puede adelantarse un poco a la publicación real de la encuesta.
+
+**Inflación anualizada.** A partir del IPC mensual del BCRA (`arg-inflacion-mensual`):
+- del mes: `((1 + m/100) ^ 12 - 1) x 100`
+- de 3 meses: producto de tres meses consecutivos, elevado a 4, menos 1
+- interanual compuesta: producto de 12 meses consecutivos, menos 1
+
+Si falta un mes en la ventana, ese punto no se calcula. La interanual compuesta debería acercarse al IPC interanual oficial (`arg-inflacion-interanual`), que se sigue publicando como serie de fuente.
+
+**Riesgo país.** No es una serie calculada: se ingesta de [ArgentinaDatos, `/v1/finanzas/indices/riesgo-pais`](https://api.argentinadatos.com/v1/finanzas/indices/riesgo-pais), que publica el EMBI Argentina de J.P. Morgan, habitualmente a partir de Ámbito. Historia desde enero de 1999, en puntos básicos. Se muestra en la misma sección porque es el indicador que se pidió junto a los derivados, y se rotula como no oficial. No se redistribuye el dato de J.P. Morgan de forma directa.
 
 ## 5. Modelo de datos
 
@@ -192,9 +214,10 @@ erDiagram
 3. Para cada fuente, calcula desde qué fecha pedir cada serie y llama al conector.
 4. El conector devuelve observaciones crudas; la normalización las limpia.
 5. Upsert en `observations` en una transacción por serie. Se actualizan `last_date` y `updated_at`.
-6. Se registra la corrida en `ingestion_runs` y los errores en `ingestion_errors`.
-7. `python -m macro.forecast` recalcula pronósticos y métricas.
-8. La API lee de la base; la caché se invalida sola porque la clave incluye el id de la última corrida.
+6. `macro.derive` recalcula las series derivadas con lo ya guardado y hace el mismo upsert.
+7. Se registra la corrida en `ingestion_runs` y los errores en `ingestion_errors`.
+8. `python -m macro.forecast` recalcula pronósticos y métricas.
+9. La API lee de la base; la caché se invalida sola porque la clave incluye el id de la última corrida.
 
 ## 7. Estrategia de actualización
 
@@ -249,9 +272,9 @@ Lo que no cambia en ninguna etapa: el contrato del conector, la clave natural de
 
 ## 12. Roadmap
 
-1. **MVP (hecho):** 6 fuentes, 63 series (66 con FRED), catálogo YAML, ingesta incremental, API con descarga CSV, web, pronóstico con backtest, cron diario, 54 tests.
+1. **MVP (hecho):** 7 fuentes más una capa de derivados, ~80 series (más FRED si hay key), catálogo YAML, ingesta incremental, API con descarga CSV, web, pronóstico con backtest, cron diario, tests.
 2. Calendario de publicaciones (cuándo sale cada dato) y vista "próximos datos".
-3. Series derivadas calculadas en la base (variación interanual, tipo de cambio real, brecha cambiaria).
+3. Tipo de cambio real y más series derivadas (ya está la brecha, la tasa real y la inflación anualizada).
 4. Exportar a Excel y descargar varias series juntas.
 5. Postgres y despliegue (Render o Fly.io) con la base fuera del repo.
 6. Más fuentes: OCDE, BCB (Brasil), Banco Central de Chile, Banxico.

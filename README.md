@@ -2,13 +2,14 @@
 
 Réplica a escala chica de [Trading Economics](https://tradingeconomics.com/): un agregador de datos macroeconómicos que junta series de fuentes oficiales, las normaliza en un esquema único, las actualiza todos los días y las muestra en una web con gráficos, comparación entre países y pronósticos con backtest.
 
-Cubre **Argentina, Brasil, Chile, México y Estados Unidos**: 63 series y 27 indicadores (66 series y 30 indicadores si se configura FRED), con unas 46.000 observaciones.
+Cubre **Argentina, Brasil, Chile, México y Estados Unidos**. Suma series oficiales, cotizaciones y riesgo país de una fuente no oficial, e indicadores derivados (brecha cambiaria, tasa real ex ante e inflación anualizada).
 
 ![Inicio](docs/screenshots/01-inicio.png)
 
 ## Qué hace
 
-- **Ingesta desde 6 fuentes**, con un conector por fuente: datos.gob.ar (INDEC y Ministerio de Economía), API del BCRA, Banco Mundial, FMI, FRED (opcional) y Yahoo Finance (marcada como no oficial).
+- **Ingesta desde 7 fuentes**, con un conector por fuente: datos.gob.ar (INDEC y Ministerio de Economía), API del BCRA, Banco Mundial, FMI, FRED (opcional), Yahoo Finance (no oficial) y ArgentinaDatos (no oficial: dólar blue/MEP/CCL y riesgo país).
+- **Indicadores derivados**, recalculados en cada ingesta: brecha del blue, MEP y CCL contra el A3500, tasa real ex ante de BADLAR, TAMAR y plazos fijos (Fisher, usando el REM), e inflación mensual anualizada, de 3 meses y interanual compuesta.
 - **Actualización incremental e idempotente**: vuelve a pedir una ventana reciente para capturar revisiones, hace upsert por `(serie, fecha)` y registra cada corrida, error y revisión.
 - **API REST** con FastAPI y documentación automática en `/docs`.
 - **Web**: indicadores destacados, buscador, página por serie con gráfico histórico, último dato contra el anterior, comparación entre países, descarga en CSV y página de estado de los datos. Cada serie muestra su fuente con link al original.
@@ -53,7 +54,9 @@ Para sumar las series de FRED, sacá una API key gratis en [fred.stlouisfed.org]
 | [FMI, WEO DataMapper](https://www.imf.org/external/datamapper/) | Crecimiento del PIB real, inflación promedio, desempleo, deuda pública (% PIB), cuenta corriente (% PIB) para los 5 países | Anual |
 | [Banco Mundial, WDI](https://data.worldbank.org/) | Inflación (IPC), crecimiento del PIB, reservas totales, balanza de bienes y servicios (% PIB) para los 5 países | Anual |
 | [Yahoo Finance](https://finance.yahoo.com/) (no oficial) | S&P 500, Ibovespa, oro, petróleo WTI, soja | Diaria |
+| [ArgentinaDatos](https://argentinadatos.com/) (no oficial) | Dólar blue, MEP y CCL (vendedor); riesgo país EMBI Argentina | Diaria |
 | [FRED](https://fred.stlouisfed.org/) (opcional) | Fed Funds, bono del Tesoro a 10 años, inflación CPI de EE.UU. | Mensual y diaria |
+| Calculado (esta base) | Brecha blue/MEP/CCL vs. A3500; tasa real ex ante BADLAR, TAMAR y depósitos a 30 días; inflación anualizada, de 3 meses e interanual compuesta | Diaria y mensual |
 
 El detalle de cada serie (id en la fuente, unidad, escala) está en [`config/series.yaml`](config/series.yaml). Cada id se probó contra la API real antes de sumarlo.
 
@@ -74,6 +77,7 @@ macro/
   normalize.py       fechas al inicio del período, escala de unidades, nulos, duplicados
   db.py              esquema, upsert idempotente, registro de corridas
   ingest.py          orquestador (python -m macro.ingest)
+  derive.py          series derivadas (brecha, tasa real, inflación anualizada)
   forecast.py        ETS/ARIMA + backtest (python -m macro.forecast)
   queries.py         capa de lectura con caché
   web/               FastAPI, plantillas Jinja2, CSS y Chart.js
@@ -89,6 +93,7 @@ tests/               54 tests, sin red
 - **Una fuente caída no frena las demás.** Los errores se registran por serie y la corrida sigue.
 - **SQLite con SQL estándar.** Cero instalación y el proyecto funciona al clonarlo. El upsert usa `ON CONFLICT`, que también existe en Postgres.
 - **FastAPI con HTML del servidor en vez de Streamlit.** Streamlit es más rápido para prototipar, pero no expone una API y se nota que es un prototipo. Así la API sirve para cualquier cliente y la web carga rápido, sin build de JavaScript.
+- **Derivados declarativos.** Las fórmulas viven en el YAML, no esparcidas en la web. Se recalculan en cada ingesta con el mismo upsert. Si falta un insumo, ese punto no existe: no se interpola.
 - **Pronósticos honestos.** Se mide el error fuera de muestra contra un modelo ingenuo, y los intervalos salen de esos errores. En varias series el modelo apenas le gana al ingenuo, o no le gana, y la web lo muestra así.
 
 ## Pronósticos: qué muestran
@@ -111,6 +116,7 @@ La conclusión es esperable: en series macro argentinas, modelos univariados sim
 | ![Serie con pronóstico](docs/screenshots/02-serie-pronostico.png) | ![Tipo de cambio](docs/screenshots/03-serie-tipo-de-cambio.png) |
 | ![Comparar países](docs/screenshots/04-comparar-paises.png) | ![Buscador](docs/screenshots/05-buscador.png) |
 | ![Estado de datos](docs/screenshots/06-estado-de-datos.png) | ![API](docs/screenshots/07-api-docs.png) |
+| ![Brecha cambiaria](docs/screenshots/08-brecha-cambiaria.png) | |
 
 ## API
 
@@ -123,6 +129,7 @@ La conclusión es esperable: en series macro argentinas, modelos univariados sim
 | `GET /api/series/{id}/forecast` | Pronóstico y métricas del backtest. |
 | `GET /api/indicators/{indicador}` | Un indicador en todos los países. |
 | `GET /api/compare` | Tabla comparativa entre países. |
+| `GET /api/derived` | Indicadores derivados (y el riesgo país) con último dato y fórmula. |
 | `GET /api/runs` | Corridas de ingesta y errores. |
 
 ## Actualización diaria
@@ -132,7 +139,7 @@ La conclusión es esperable: en series macro argentinas, modelos univariados sim
 ## Limitaciones
 
 - Los datos anuales del Banco Mundial y del FMI llegan con rezago. El último año del FMI suele ser una estimación.
-- Yahoo Finance no es una fuente oficial y puede cambiar sin aviso.
+- Yahoo Finance y ArgentinaDatos no son fuentes oficiales y pueden cambiar sin aviso. El riesgo país que publica ArgentinaDatos proviene del EMBI de J.P. Morgan, habitualmente vía Ámbito: se muestra como no oficial y no se presenta como un dato de J.P. Morgan.
 - La base commiteada hace crecer el historial de git. Con más series, la base pasa a Postgres (ver el camino de escala en la arquitectura).
 
 ## Licencia

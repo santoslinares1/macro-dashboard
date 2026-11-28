@@ -18,6 +18,7 @@ PAGES = [
     ("/indicadores?q=inflacion", "05-buscador.png", False),
     ("/estado", "06-estado-de-datos.png", False),
     ("/docs", "07-api-docs.png", False),
+    ("/serie/arg-brecha-blue", "08-brecha-cambiaria.png", True),
 ]
 
 OUT.mkdir(parents=True, exist_ok=True)
