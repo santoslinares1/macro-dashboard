@@ -19,6 +19,8 @@ PAGES = [
     ("/estado", "06-estado-de-datos.png", False),
     ("/docs", "07-api-docs.png", False),
     ("/serie/arg-brecha-blue", "08-brecha-cambiaria.png", True),
+    ("/novedades", "09-novedades.png", True),
+    ("/calendario?series=1", "10-calendario.png", True),
 ]
 
 OUT.mkdir(parents=True, exist_ok=True)

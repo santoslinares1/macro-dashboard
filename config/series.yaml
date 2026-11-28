@@ -260,3 +260,23 @@ derived:
     unit: "%"
     frequency: M
     notes: "Producto de las últimas 12 inflaciones mensuales, menos 1. Solo se calcula si los 12 meses son consecutivos. Debería acercarse al IPC interanual oficial del BCRA, que se publica aparte."
+
+# Qué series del catálogo se actualizan con cada publicación del calendario
+# (INDEC y BCRA). La coincidencia es por título; ver macro/calendario.py.
+# Las publicaciones sin regla se muestran igual, sin vínculo a una serie.
+calendar_links:
+  - source: indec
+    match: '^Índice de precios al consumidor \(IPC\)\. Cobertura nacional'
+    series: [arg-inflacion-mensual, arg-inflacion-interanual, arg-ipc-nucleo-yoy]
+  - source: indec
+    match: '^Estimador mensual de actividad económica'
+    series: [arg-emae-desest]
+  - source: indec
+    match: '^Intercambio comercial argentino \(ICA\)'
+    series: [arg-saldo-comercial]
+  - source: indec
+    match: '^Mercado de trabajo\. Tasas e indicadores soci'
+    series: [arg-desocupacion]
+  - source: bcra
+    match: '^Relevamiento de Expectativas de Mercado'
+    series: [arg-rem-inflacion-12m]

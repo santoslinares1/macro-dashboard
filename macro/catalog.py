@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -46,6 +47,7 @@ class Catalog:
     countries: dict[str, str]
     series: list[SeriesSpec]
     compare: list[dict] = field(default_factory=list)
+    calendar_links: list[dict] = field(default_factory=list)
 
     def by_source(self) -> dict[str, list[SeriesSpec]]:
         out: dict[str, list[SeriesSpec]] = {}
@@ -89,6 +91,18 @@ _ISO2 = {"ARG": "AR", "BRA": "BR", "CHL": "CL", "MEX": "MX", "USA": "US", "WLD":
 
 def _iso2(iso3: str) -> str:
     return _ISO2.get(iso3, iso3)
+
+
+def _calendar_links(raw: dict, series_ids: set[str]) -> list[dict]:
+    """Reglas que unen una publicación del calendario (por título) con series del catálogo."""
+    out = []
+    for rule in raw.get("calendar_links") or []:
+        unknown = [s for s in rule["series"] if s not in series_ids]
+        if unknown:
+            raise ValueError(f"calendar_links: series inexistentes {unknown}")
+        re.compile(rule["match"])
+        out.append({"source": rule["source"], "match": rule["match"], "series": list(rule["series"])})
+    return out
 
 
 def load_catalog(path: Path | str | None = None) -> Catalog:
@@ -149,4 +163,5 @@ def load_catalog(path: Path | str | None = None) -> Catalog:
                 inputs=tuple((str(k), str(v)) for k, v in (it.get("inputs") or {}).items()),
             )
         )
-    return Catalog(sources=sources, countries=countries, series=series, compare=raw.get("compare", []))
+    return Catalog(sources=sources, countries=countries, series=series, compare=raw.get("compare", []),
+                   calendar_links=_calendar_links(raw, seen))

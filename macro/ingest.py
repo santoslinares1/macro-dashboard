@@ -13,7 +13,7 @@ import logging
 import sys
 from datetime import date, timedelta
 
-from . import db
+from . import alerts, db
 from .catalog import Catalog, SeriesSpec, load_catalog
 from .connectors import REGISTRY, ConnectorUnavailable
 from . import derive
@@ -47,7 +47,7 @@ def run(
     db.sync_catalog(conn, catalog)
 
     run_id = db.start_run(conn, "full" if full else "incremental")
-    totals = {"inserted": 0, "revised": 0, "errors": 0, "series_ok": 0, "skipped": 0}
+    totals = {"inserted": 0, "revised": 0, "errors": 0, "series_ok": 0, "skipped": 0, "alerts": 0}
 
     for source_id, specs in catalog.by_source().items():
         if sources and source_id not in sources:
@@ -96,7 +96,10 @@ def run(
                         db.log_error(conn, run_id, s.id, msg)
                         totals["errors"] += 1
                     continue
-                stats = db.upsert_observations(conn, s.id, obs)
+                prev_last = db.last_date(conn, s.id)
+                events: list = []
+                stats = db.upsert_observations(conn, s.id, obs, events)
+                totals["alerts"] += alerts.record(conn, run_id, s, events, prev_last)
                 totals["inserted"] += stats["inserted"]
                 totals["revised"] += stats["revised"]
                 totals["series_ok"] += 1
@@ -104,7 +107,8 @@ def run(
                          s.id, stats["inserted"], stats["revised"], obs[-1].date)
 
     # Las derivadas se calculan al final, con lo que quedó guardado en esta corrida.
-    d = derive.run(conn, catalog, series_ids=series_ids)
+    d = derive.run(conn, catalog, series_ids=series_ids, run_id=run_id)
+    totals["alerts"] += d.get("alerts", 0)
     totals["inserted"] += d["inserted"]
     totals["revised"] += d["revised"]
     totals["errors"] += d["errors"]
@@ -131,7 +135,8 @@ def main(argv: list[str] | None = None) -> int:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     t = run(full=args.full, sources=args.source, series_ids=args.series)
     print(f"Corrida {t['run_id']}: {t['series_ok']} series OK, {t['inserted']} filas nuevas, "
-          f"{t['revised']} revisadas, {t['errors']} errores, {t['skipped']} omitidas")
+          f"{t['revised']} revisadas, {t['errors']} errores, {t['skipped']} omitidas, "
+          f"{t['alerts']} novedades")
     # Falla solo si no se pudo actualizar ninguna serie.
     return 1 if t["series_ok"] == 0 and t["errors"] > 0 else 0
 

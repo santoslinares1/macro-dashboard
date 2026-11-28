@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/static/style.css">
   <script src="/static/chart.umd.min.js"></script>
   <script src="/static/app.js"></script>
+  <link rel="alternate" type="application/atom+xml" title="Novedades de datos" href="/feed.atom">
 </head>
 <body>
 <header class="topbar">
@@ -16,6 +17,8 @@
       <a href="/" class="{% if request.url.path == '/' %}active{% endif %}">Inicio</a>
       <a href="/indicadores" class="{% if request.url.path.startswith('/indicadores') %}active{% endif %}">Indicadores</a>
       <a href="/comparar/gdp_growth" class="{% if request.url.path.startswith('/comparar') %}active{% endif %}">Comparar países</a>
+      <a href="/novedades" class="{% if request.url.path.startswith('/novedades') %}active{% endif %}">Novedades</a>
+      <a href="/calendario" class="{% if request.url.path.startswith('/calendario') %}active{% endif %}">Calendario</a>
       <a href="/estado" class="{% if request.url.path.startswith('/estado') %}active{% endif %}">Estado de datos</a>
       <a href="/docs">API</a>
     </nav>

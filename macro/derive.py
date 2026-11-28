@@ -19,7 +19,7 @@ from __future__ import annotations
 import logging
 from datetime import date
 
-from . import db
+from . import alerts, db
 from .catalog import Catalog, SeriesSpec, load_catalog
 from .normalize import Observation
 
@@ -145,10 +145,11 @@ def compute_spec(conn, spec: SeriesSpec) -> list[Observation]:
     return fn(a, b)
 
 
-def run(conn, catalog: Catalog | None = None, series_ids: list[str] | None = None) -> dict:
+def run(conn, catalog: Catalog | None = None, series_ids: list[str] | None = None,
+        run_id: int | None = None) -> dict:
     """Recalcula las series derivadas y las guarda con el mismo upsert idempotente."""
     catalog = catalog or load_catalog()
-    totals = {"inserted": 0, "revised": 0, "errors": 0, "series_ok": 0, "skipped": 0}
+    totals = {"inserted": 0, "revised": 0, "errors": 0, "series_ok": 0, "skipped": 0, "alerts": 0}
     targets = catalog.derived()
     if series_ids:
         only = set(series_ids)
@@ -170,7 +171,10 @@ def run(conn, catalog: Catalog | None = None, series_ids: list[str] | None = Non
             log.warning("%s: no se pudo calcular (faltan insumos)", spec.id)
             totals["skipped"] += 1
             continue
-        stats = db.upsert_observations(conn, spec.id, obs)
+        prev_last = db.last_date(conn, spec.id)
+        events: list = []
+        stats = db.upsert_observations(conn, spec.id, obs, events)
+        totals["alerts"] += alerts.record(conn, run_id, spec, events, prev_last)
         totals["inserted"] += stats["inserted"]
         totals["revised"] += stats["revised"]
         totals["series_ok"] += 1

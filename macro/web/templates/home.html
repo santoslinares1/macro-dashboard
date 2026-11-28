@@ -17,6 +17,36 @@
   {% for s in highlights %}{{ card(s) }}{% endfor %}
 </div>
 
+<div class="two-col news-next">
+  <section class="panel">
+    <div class="panel-head"><h2>Últimas novedades</h2><a href="/novedades">ver todas</a></div>
+    {% if home_news %}
+    <ul class="feed">
+      {% for a in home_news %}
+      <li><span class="badge {{ 'ok' if a.kind == 'new' else 'warn' }}">{{ 'Nuevo' if a.kind == 'new' else 'Revisión' }}</span>
+        <a href="{{ a.link }}">{{ a.title }}</a>
+        <small class="muted">{{ a.detected_at[:10] }}</small></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">Todavía no se detectó ningún dato nuevo. Las novedades aparecen a partir de la segunda actualización de datos.</p>
+    {% endif %}
+  </section>
+  <section class="panel">
+    <div class="panel-head"><h2>Próximas publicaciones</h2><a href="/calendario">calendario</a></div>
+    {% if home_next %}
+    <ul class="feed">
+      {% for e in home_next %}
+      <li><span class="badge">{{ e.source_name }}</span> <strong class="nowrap">{{ e.date[8:10] }}/{{ e.date[5:7] }}</strong>
+        {{ e.title }}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <p class="muted">No hay publicaciones cargadas. Corré <code>python -m macro.calendario</code>.</p>
+    {% endif %}
+  </section>
+</div>
+
 {% if derived %}
 <h2>Indicadores derivados</h2>
 <p class="muted">Brechas contra el tipo de cambio mayorista A3500 del BCRA, tasas reales ex ante con la inflación esperada del REM, inflación anualizada a partir del IPC mensual y riesgo país. Las brechas y el riesgo país usan ArgentinaDatos, una fuente no oficial. Las tasas reales y la inflación anualizada se calculan con datos del BCRA, y se rotulan como calculados, no como un dato publicado por el Banco Central.</p>

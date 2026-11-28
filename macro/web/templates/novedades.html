@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Novedades{% endblock %}
+{% block content %}
+<h1>Novedades de datos</h1>
+<p class="muted">Cada vez que corre la actualización se compara lo que bajó de las fuentes contra lo que ya había: si hay un dato con fecha posterior al último guardado, es un dato nuevo; si cambió el valor de un dato que ya estaba, es una revisión. La primera carga de una serie no genera avisos. Las revisiones de las series calculadas y de Yahoo Finance no se avisan (ver <code>docs/ARCHITECTURE.md</code>, sección 13).</p>
+<p>
+  <a class="btn" href="/feed.atom">Feed Atom</a>
+  <a class="btn" href="/api/alerts">API JSON</a>
+  <span class="muted">{{ total }} novedades guardadas en total.</span>
+</p>
+
+<form class="filters" method="get" action="/novedades">
+  <select name="kind" aria-label="Tipo">
+    <option value="">Datos nuevos y revisiones</option>
+    <option value="new" {% if kind == 'new' %}selected{% endif %}>Solo datos nuevos</option>
+    <option value="revision" {% if kind == 'revision' %}selected{% endif %}>Solo revisiones</option>
+  </select>
+  <select name="source" aria-label="Fuente">
+    <option value="">Todas las fuentes</option>
+    {% for sid, so in sources.items() if sid != 'derived' %}<option value="{{ sid }}" {% if source == sid %}selected{% endif %}>{{ so.short }}</option>{% endfor %}
+  </select>
+  <select name="country" aria-label="País">
+    <option value="">Todos los países</option>
+    {% for code, name in countries.items() %}<option value="{{ code }}" {% if country == code %}selected{% endif %}>{{ name }}</option>{% endfor %}
+  </select>
+  <label class="check"><input type="checkbox" name="diarias" value="1" {% if diarias %}checked{% endif %}> incluir series diarias</label>
+  <button type="submit">Filtrar</button>
+</form>
+
+{% if not days %}
+<section class="panel">
+  <h2>Sin novedades todavía</h2>
+  <p>No hay avisos con estos filtros. La detección compara cada actualización contra la anterior, así que la primera carga no genera nada y los avisos empiezan a aparecer cuando una fuente publica un dato nuevo (por ejemplo, el IPC del mes). Mientras tanto, el <a href="/calendario">calendario</a> muestra cuándo se espera cada publicación.</p>
+</section>
+{% endif %}
+
+{% for day, items in days.items() %}
+<h2>{{ day[8:10] }}/{{ day[5:7] }}/{{ day[:4] }} <small class="muted">{{ items|length }} {{ 'novedad' if items|length == 1 else 'novedades' }}</small></h2>
+<div class="table-wrap">
+<table class="table">
+  <thead><tr><th>Tipo</th><th>Serie</th><th>Período</th><th class="num">Valor</th><th class="num">Antes</th><th class="num">Cambio</th><th>Fuente</th></tr></thead>
+  <tbody>
+  {% for a in items %}
+    <tr>
+      <td><span class="badge {{ 'ok' if a.kind == 'new' else 'warn' }}">{{ 'Dato nuevo' if a.kind == 'new' else 'Revisión' }}</span></td>
+      <td><a href="{{ a.link }}">{{ a.name }}</a>{% if a.country != 'ARG' %} <span class="muted">({{ a.country }})</span>{% endif %}</td>
+      <td>{{ a.obs_date|fdate(a.frequency) }}{% if a.n_new > 1 %} <small class="muted">(+{{ a.n_new - 1 }} más)</small>{% endif %}</td>
+      <td class="num">{{ a.value|num }} <small class="muted">{{ a.unit }}</small></td>
+      <td class="num">{{ a.prev_value|num if a.prev_value is not none else '—' }}</td>
+      <td class="num">{{ a.change_text or '—' }}</td>
+      <td>{{ a.source_short }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+{% endfor %}
+{% endblock %}

@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Calendario{% endblock %}
+{% macro event_rows(days) %}
+{% for d in days %}
+<div class="cal-day">
+  <div class="cal-date"><strong>{{ d.day }}</strong><span>{{ d.month[:3] }}</span><small>{{ d.dow[:3] }}</small></div>
+  <ul class="cal-events">
+  {% for e in d.events %}
+    <li class="{{ e.status }}">
+      <span class="cal-time">{{ e.time or '—' }}</span>
+      <span class="badge {{ 'bcra' if e.source == 'bcra' else '' }}">{{ e.source_name }}</span>
+      <a href="{{ e.url }}" target="_blank" rel="noopener">{{ e.title }}</a>
+      <span class="badge {{ {'cargado': 'ok', 'parcial': 'warn', 'pendiente': 'warn', 'hoy': 'today'}.get(e.status, 'plain') }}">{{ e.status_label }}</span>
+      {% if e.series %}<div class="cal-series">Actualiza:
+        {% for s in e.series %}<a href="{{ s.url }}">{{ s.name }}</a>{% if s.loaded %} <small class="muted">({{ 'detectado ' ~ s.detected_at[:10] if s.detected_at else 'cargado' }})</small>{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}
+      </div>{% endif %}
+    </li>
+  {% endfor %}
+  </ul>
+</div>
+{% endfor %}
+{% endmacro %}
+{% block content %}
+<h1>Calendario de publicaciones</h1>
+<p class="muted">Fechas de difusión del INDEC y del BCRA, tal como las publican ellos. Para las publicaciones que alimentan series de este dashboard, el estado dice si el dato ya está cargado en la base: <em>Salió, falta cargar</em> quiere decir que la fecha ya pasó y la fuente que usamos todavía no trae el dato (suele pasar con datos.gob.ar, que se actualiza unos días después del INDEC). Horarios en hora argentina.</p>
+<p>
+  <a class="btn" href="/calendario.ics{% if fuente %}?source={{ fuente }}{% endif %}">Exportar .ics</a>
+  <a class="btn" href="/api/calendar">API JSON</a>
+</p>
+
+<form class="filters" method="get" action="/calendario">
+  <select name="fuente" aria-label="Fuente">
+    <option value="">INDEC y BCRA</option>
+    <option value="indec" {% if fuente == 'indec' %}selected{% endif %}>Solo INDEC</option>
+    <option value="bcra" {% if fuente == 'bcra' %}selected{% endif %}>Solo BCRA</option>
+  </select>
+  <input type="hidden" name="mes" value="{{ mes }}">
+  <label class="check"><input type="checkbox" name="series" value="1" {% if series_only %}checked{% endif %}> solo las que actualizan series del dashboard</label>
+  <button type="submit">Filtrar</button>
+</form>
+
+<div class="tabs">
+  <a href="/calendario?fuente={{ fuente }}{% if series_only %}&series=1{% endif %}" class="{% if not mes %}active{% endif %}">Próximos</a>
+  <a href="/calendario?mes={{ this_month }}&fuente={{ fuente }}{% if series_only %}&series=1{% endif %}" class="{% if mes %}active{% endif %}">Por mes</a>
+  {% if mes %}
+    <a href="/calendario?mes={{ prev }}&fuente={{ fuente }}{% if series_only %}&series=1{% endif %}">← {{ prev }}</a>
+    <a class="active" href="#">{{ month_title }}</a>
+    <a href="/calendario?mes={{ nxt }}&fuente={{ fuente }}{% if series_only %}&series=1{% endif %}">{{ nxt }} →</a>
+  {% endif %}
+</div>
+
+<section class="panel">
+  <h2>{% if mes %}{{ month_title }}{% else %}Próximos 45 días{% endif %} <small class="muted">{{ n_upcoming }} publicaciones</small></h2>
+  {% if upcoming %}{{ event_rows(upcoming) }}{% else %}<p class="muted">No hay publicaciones con estos filtros.</p>{% endif %}
+</section>
+
+{% if recent %}
+<section class="panel">
+  <h2>Últimos 14 días</h2>
+  {{ event_rows(recent) }}
+</section>
+{% endif %}
+
+<section class="panel">
+  <h2>Fuentes y cobertura</h2>
+  <ul class="plain">
+    {% for key, info in sources_info.items() %}
+    <li><strong>{{ info.name }}</strong>:
+      <a href="{{ info.page }}" target="_blank" rel="noopener">{{ info.page }}</a>
+      {% if coverage.get(key) %}· {{ coverage[key].n_events }} publicaciones, del {{ coverage[key].first_date }} al {{ coverage[key].last_date }}; consultado el {{ coverage[key].fetched_at[:10] }}.{% else %}· todavía no se descargó.{% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <p class="muted">El BCRA no publica un calendario de reuniones ni de anuncios de la tasa de política monetaria, así que no figuran. Las fechas del BCRA son las previstas en su cronograma y pueden reprogramarse. Ninguna fecha de este calendario se estima ni se carga a mano.</p>
+</section>
+{% endblock %}

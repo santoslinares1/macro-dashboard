@@ -89,6 +89,45 @@ CREATE TABLE IF NOT EXISTS ingestion_errors (
     series_id  TEXT,
     message    TEXT NOT NULL
 );
+
+-- Novedades: un dato nuevo o una revisión detectados por una corrida de ingesta.
+CREATE TABLE IF NOT EXISTS releases (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id       INTEGER REFERENCES ingestion_runs(id),
+    series_id    TEXT NOT NULL REFERENCES series(id),
+    kind         TEXT NOT NULL,      -- 'new' | 'revision'
+    obs_date     TEXT NOT NULL,      -- fecha del dato (la última, si llegaron varios)
+    value        REAL NOT NULL,
+    prev_date    TEXT,               -- new: observación anterior; revision: la misma fecha
+    prev_value   REAL,               -- new: valor anterior; revision: valor que había antes
+    n_new        INTEGER NOT NULL DEFAULT 1,
+    detected_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_releases_detected ON releases(detected_at);
+CREATE INDEX IF NOT EXISTS ix_releases_series ON releases(series_id, obs_date);
+
+-- Calendario de publicaciones de INDEC y BCRA (copia de lo que publican ellos).
+CREATE TABLE IF NOT EXISTS calendar_events (
+    id          TEXT PRIMARY KEY,
+    source      TEXT NOT NULL,       -- 'indec' | 'bcra'
+    event_date  TEXT NOT NULL,       -- YYYY-MM-DD
+    event_time  TEXT,                -- HH:MM hora argentina; NULL si la fuente no la informa
+    title       TEXT NOT NULL,
+    period      TEXT,                -- período de referencia (YYYY-MM-01), si se puede determinar
+    url         TEXT NOT NULL DEFAULT '',
+    fetched_at  TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_calendar_date ON calendar_events(event_date);
+
+CREATE TABLE IF NOT EXISTS calendar_sources (
+    source      TEXT PRIMARY KEY,
+    name        TEXT NOT NULL,
+    url         TEXT NOT NULL,
+    fetched_at  TEXT NOT NULL,
+    n_events    INTEGER NOT NULL,
+    first_date  TEXT,
+    last_date   TEXT
+);
 """
 
 
@@ -157,11 +196,16 @@ def sync_catalog(conn: sqlite3.Connection, catalog: Catalog) -> None:
 
 
 def upsert_observations(
-    conn: sqlite3.Connection, series_id: str, observations: Iterable[Observation]
+    conn: sqlite3.Connection,
+    series_id: str,
+    observations: Iterable[Observation],
+    events: list | None = None,
 ) -> dict[str, int]:
     """Upsert idempotente. Devuelve cuántas filas se insertaron y cuántas se revisaron.
 
     Una fila existente solo se toca si el valor cambió; en ese caso suma una revisión.
+    Si se pasa `events`, se le agregan tuplas (tipo, fecha, valor nuevo, valor anterior)
+    con cada fila insertada ("new") o revisada ("revision"): es la base de las novedades.
     """
     now = utcnow()
     inserted = revised = 0
@@ -174,10 +218,14 @@ def upsert_observations(
             old = existing.get(ob.date)
             if old is None:
                 inserted += 1
+                if events is not None:
+                    events.append(("new", ob.date, ob.value, None))
             elif abs(old - ob.value) <= 1e-9 * max(1.0, abs(old)):
                 continue
             else:
                 revised += 1
+                if events is not None:
+                    events.append(("revision", ob.date, ob.value, old))
             conn.execute(
                 """INSERT INTO observations(series_id, date, value, fetched_at, revision_count)
                    VALUES (?, ?, ?, ?, 0)

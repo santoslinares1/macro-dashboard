@@ -74,6 +74,9 @@
       <dt>Frecuencia</dt><dd>{{ freq_label[s.frequency] }}</dd>
       <dt>Id interno</dt><dd><code>{{ s.id }}</code></dd>
       <dt>Actualizada</dt><dd>{{ s.updated_at[:16].replace('T', ' ') if s.updated_at }} UTC</dd>
+      {% if next_release %}<dt>Próxima publicación</dt><dd>{{ next_release.date[8:10] }}/{{ next_release.date[5:7] }}/{{ next_release.date[:4] }}{% if next_release.time %} {{ next_release.time }}{% endif %} · {{ next_release.source_name }} <a href="/calendario?mes={{ next_release.date[:7] }}">calendario</a></dd>{% endif %}
+      {% if news %}<dt>Últimas novedades</dt>
+      <dd>{% for a in news %}<div><span class="badge {{ 'ok' if a.kind == 'new' else 'warn' }}">{{ 'Nuevo' if a.kind == 'new' else 'Revisión' }}</span> {{ a.obs_date|fdate(a.frequency) }}: {{ a.value|num }}{% if a.prev_value is not none %} <span class="muted">(antes {{ a.prev_value|num }})</span>{% endif %} <small class="muted">{{ a.detected_at[:10] }}</small></div>{% endfor %}</dd>{% endif %}
       {% if formula %}<dt>Fórmula</dt><dd><code>{{ formula }}</code></dd>{% endif %}
       {% if inputs %}
       <dt>Insumos</dt>

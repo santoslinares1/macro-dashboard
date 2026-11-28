@@ -4,16 +4,18 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import sqlite3
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterator
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, db, queries
+from .. import __version__, alerts, calendario, db, queries
 from ..catalog import load_catalog
 from ..fmt import fmt_change, fmt_date, fmt_num
 
@@ -45,6 +47,9 @@ DERIVED_CHARTS = [
     ("Tasas reales ex ante (Fisher, vs. REM)", "%", ["arg-tasa-real-badlar", "arg-tasa-real-tamar", "arg-tasa-real-plazo-fijo"]),
     ("Inflación anualizada", "%", ["arg-inflacion-anualizada", "arg-inflacion-anualizada-3m", "arg-inflacion-ia-compuesta"]),
 ]
+DOW = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"]
+MONTH_NAMES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre",
+               "octubre", "noviembre", "diciembre"]
 COUNTRIES = ("ARG", "BRA", "CHL", "MEX", "USA")
 FREQ_LABEL = {"D": "Diaria", "M": "Mensual", "Q": "Trimestral", "A": "Anual"}
 
@@ -162,6 +167,61 @@ def api_derived(conn=Depends(get_conn)):
     return out
 
 
+@app.get("/api/alerts", tags=["novedades"])
+def api_alerts(
+    limit: int = Query(100, ge=1, le=500),
+    kind: str = Query("", pattern="^(new|revision)?$", description="new = dato nuevo, revision = valor revisado"),
+    series: str = "", source: str = "", country: str = "",
+    freq: str = Query("", description="frecuencias separadas por coma, por ejemplo M,Q,A"),
+    run_id: int | None = None,
+    since: str = Query("", description="solo novedades detectadas desde esta fecha/hora ISO"),
+    conn=Depends(get_conn),
+):
+    """Datos nuevos y revisiones detectados en cada ingesta, del más reciente al más antiguo."""
+    freqs = [f for f in freq.upper().split(",") if f in FREQ_LABEL] or None
+    return alerts.list_alerts(conn, limit, kind or None, series or None, source or None,
+                              country or None, freqs, run_id, since or None)
+
+
+@app.get("/api/calendar", tags=["calendario"])
+def api_calendar(
+    desde: str = Query("", alias="from", description="YYYY-MM-DD"),
+    hasta: str = Query("", alias="to", description="YYYY-MM-DD"),
+    source: str = Query("", pattern="^(indec|bcra)?$"),
+    series: str = Query("", description="solo publicaciones que actualizan esta serie"),
+    linked: bool = Query(False, description="solo publicaciones vinculadas a series del dashboard"),
+    q: str = "",
+    limit: int = Query(500, ge=1, le=5000),
+    conn=Depends(get_conn),
+):
+    """Calendario de publicaciones de INDEC y BCRA. Sin `from`, arranca hoy."""
+    start = desde or calendario.now_ar().date().isoformat()
+    return {
+        "sources": calendario.coverage(conn),
+        "events": calendario.list_events(conn, catalog, start, hasta or None, source or None,
+                                         linked, series or None, q or None, limit=limit),
+    }
+
+
+@app.get("/calendario.ics", tags=["calendario"])
+def calendar_ics(request: Request, source: str = Query("", pattern="^(indec|bcra)?$"),
+                 linked: bool = False, series: str = "", todo: bool = False, conn=Depends(get_conn)):
+    """Exportación iCalendar (Google Calendar, Outlook, Apple). Desde 7 días atrás, o todo con `todo=1`."""
+    today = calendario.now_ar().date()
+    start = None if todo else (today - timedelta(days=7)).isoformat()
+    ev = calendario.list_events(conn, catalog, start, None, source or None, linked, series or None)
+    return Response(calendario.to_ics(ev, str(request.base_url)), media_type="text/calendar; charset=utf-8",
+                    headers={"Content-Disposition": 'inline; filename="macro-dashboard.ics"'})
+
+
+@app.get("/feed.atom", tags=["novedades"])
+def feed_atom(request: Request, diarias: bool = False, limit: int = Query(50, ge=1, le=200),
+              conn=Depends(get_conn)):
+    """Feed Atom de novedades. Sin series diarias salvo `diarias=1`."""
+    items = alerts.list_alerts(conn, limit, frequencies=None if diarias else ["M", "Q", "A"])
+    return Response(alerts.atom_feed(items, str(request.base_url)), media_type="application/atom+xml; charset=utf-8")
+
+
 # ---------- páginas ----------
 
 def _cards(conn, ids):
@@ -172,6 +232,11 @@ def _cards(conn, ids):
             s["spark"] = queries.sparkline(conn, sid, 90 if s["frequency"] == "D" else 36)
             out.append(s)
     return out
+
+
+def _home_next(conn) -> list[dict]:
+    now = calendario.now_ar()
+    return calendario.list_events(conn, catalog, now.date().isoformat(), None, only_linked=True, now=now, limit=6)
 
 
 @app.get("/", response_class=HTMLResponse, include_in_schema=False)
@@ -194,6 +259,8 @@ def home(request: Request, conn=Depends(get_conn)):
         "compare": queries.compare(conn, queries.catalog_tuple(catalog), COUNTRIES),
         "compare_countries": COUNTRIES,
         "n_series": len(queries.list_series(conn)),
+        "home_news": alerts.list_alerts(conn, 6, frequencies=["M", "Q", "A"]),
+        "home_next": _home_next(conn),
         "last_run": dict(last_run) if last_run else None,
     })
 
@@ -226,6 +293,9 @@ def series_page(request: Request, series_id: str, conn=Depends(get_conn)):
         "s": s, "obs": obs, "fc": queries.forecast(conn, series_id), "related": related,
         "n_obs": len(obs), "first_date": obs[0]["date"] if obs else None,
         "formula": spec.formula if spec else "", "inputs": inputs,
+        "news": alerts.list_alerts(conn, 5, series_id=series_id),
+        "next_release": next(iter(calendario.list_events(
+            conn, catalog, calendario.now_ar().date().isoformat(), None, series_id=series_id, limit=1)), None),
     })
 
 
@@ -246,4 +316,67 @@ def compare_page(request: Request, indicator: str, conn=Depends(get_conn)):
 def status_page(request: Request, conn=Depends(get_conn)):
     return templates.TemplateResponse(request, "status.html", {
         "runs": queries.runs(conn), "fresh": queries.freshness(conn),
+    })
+
+
+@app.get("/novedades", response_class=HTMLResponse, include_in_schema=False)
+def news_page(request: Request, kind: str = "", source: str = "", country: str = "", diarias: bool = False,
+              conn=Depends(get_conn)):
+    items = alerts.list_alerts(conn, 200, kind if kind in ("new", "revision") else None, None,
+                               source or None, country or None, None if diarias else ["M", "Q", "A"])
+    days: dict[str, list] = {}
+    for a in items:
+        days.setdefault(a["detected_at"][:10], []).append(a)
+    total = conn.execute("SELECT COUNT(*) AS n FROM releases").fetchone()["n"]
+    return templates.TemplateResponse(request, "novedades.html", {
+        "days": days, "kind": kind, "source": source, "country": country, "diarias": diarias,
+        "sources": catalog.sources, "total": total, "n": len(items),
+    })
+
+
+def _month_nav(mes: str) -> tuple[str, str]:
+    y, m = int(mes[:4]), int(mes[5:7])
+    prev = f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
+    nxt = f"{y + 1}-01" if m == 12 else f"{y}-{m + 1:02d}"
+    return prev, nxt
+
+
+def _group_days(events: list[dict]) -> list[dict]:
+    out: dict[str, dict] = {}
+    for e in events:
+        if e["date"] not in out:
+            d = date.fromisoformat(e["date"])
+            out[e["date"]] = {"date": e["date"], "dow": DOW[d.weekday()], "day": d.day,
+                              "month": MONTH_NAMES[d.month - 1], "events": []}
+        out[e["date"]]["events"].append(e)
+    return list(out.values())
+
+
+@app.get("/calendario", response_class=HTMLResponse, include_in_schema=False)
+def calendar_page(request: Request, fuente: str = "", mes: str = "", series: bool = False, conn=Depends(get_conn)):
+    now = calendario.now_ar()
+    today = now.date()
+    fuente = fuente if fuente in ("indec", "bcra") else ""
+    if mes and re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", mes):
+        first = date.fromisoformat(mes + "-01")
+        last = (first.replace(day=28) + timedelta(days=4)).replace(day=1) - timedelta(days=1)
+        upcoming = calendario.list_events(conn, catalog, first.isoformat(), last.isoformat(), fuente or None,
+                                          series, now=now)
+        recent = []
+        prev, nxt = _month_nav(mes)
+        title = f"{MONTH_NAMES[first.month - 1].capitalize()} de {first.year}"
+    else:
+        mes = ""
+        prev = nxt = ""
+        title = ""
+        upcoming = calendario.list_events(conn, catalog, today.isoformat(), (today + timedelta(days=45)).isoformat(),
+                                          fuente or None, series, now=now)
+        recent = calendario.list_events(conn, catalog, (today - timedelta(days=14)).isoformat(),
+                                        (today - timedelta(days=1)).isoformat(), fuente or None, series,
+                                        now=now, descending=True)
+    return templates.TemplateResponse(request, "calendario.html", {
+        "upcoming": _group_days(upcoming), "recent": _group_days(recent), "n_upcoming": len(upcoming),
+        "fuente": fuente, "mes": mes, "series_only": series, "month_title": title, "prev": prev, "nxt": nxt,
+        "this_month": today.strftime("%Y-%m"), "coverage": {c["source"]: c for c in calendario.coverage(conn)},
+        "today": today.isoformat(), "sources_info": calendario.SOURCES,
     })

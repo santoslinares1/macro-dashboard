@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: write
+  issues: write      # para el issue "Novedades de datos" (se puede desactivar, ver docs)
 
 concurrency:
   group: update-data
@@ -29,8 +30,39 @@ jobs:
           FRED_API_KEY: ${{ secrets.FRED_API_KEY }}   # opcional: sin la key se omite FRED
         run: python -m macro.ingest
 
+      - name: Calendario de publicaciones (INDEC y BCRA)
+        continue-on-error: true   # si una página cambia de formato, el resto de la actualización sigue
+        run: python -m macro.calendario
+
       - name: Pronósticos
         run: python -m macro.forecast
+
+      - name: Novedades (resumen del job, Telegram y mail si hay secrets)
+        env:
+          DASHBOARD_URL: ${{ vars.DASHBOARD_URL }}                  # opcional: links absolutos en los avisos
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}     # opcional
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}         # opcional
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}                       # opcional (mail)
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          ALERT_EMAIL_TO: ${{ secrets.ALERT_EMAIL_TO }}
+          ALERT_EMAIL_FROM: ${{ secrets.ALERT_EMAIL_FROM }}
+        run: python -m macro.notify --out alerts-summary.md
+
+      - name: Issue "Novedades de datos" (abre uno o agrega un comentario)
+        # Se saltea si no hubo novedades o si la variable NOTIFY_ISSUES del repo vale "false".
+        if: ${{ hashFiles('alerts-summary.md') != '' && vars.NOTIFY_ISSUES != 'false' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh label create novedades --description "Datos nuevos detectados por la actualización diaria" --color 2d5db8 || true
+          num=$(gh issue list --label novedades --state open --limit 1 --json number --jq '.[0].number')
+          if [ -z "$num" ]; then
+            gh issue create --title "Novedades de datos" --label novedades --body-file alerts-summary.md
+          else
+            gh issue comment "$num" --body-file alerts-summary.md
+          fi
 
       - name: Tests
         run: pytest -q
