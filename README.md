@@ -14,8 +14,11 @@ Cubre **Argentina, Brasil, Chile, México y Estados Unidos**. Suma series oficia
 - **API REST** con FastAPI y documentación automática en `/docs`.
 - **Web**: indicadores destacados, buscador, página por serie con gráfico histórico, último dato contra el anterior, comparación entre países, descarga en CSV y página de estado de los datos. Cada serie muestra su fuente con link al original.
 - **Pronósticos** ETS y ARIMA para cuatro series mensuales, elegidos por backtest de origen móvil y comparados contra un modelo ingenuo. Se muestran siempre como modelo, no como dato.
+- **Novedades**: cada actualización detecta datos nuevos y revisiones por serie, los guarda y los muestra en `/novedades`, en `/api/alerts` y en un feed Atom (`/feed.atom`). El workflow diario además los resume en el job, los agrega a un issue de GitHub y, si hay secrets, los manda por Telegram o mail.
+- **Calendario de publicaciones** del INDEC y del BCRA (`/calendario`, `/api/calendar` y exportación `.ics`), con el estado de cada publicación en la base: próxima, cargada o "salió, falta cargar". Las fechas son las que publican las dos instituciones; no se estima ninguna.
+- **Dos notebooks de análisis** hechos con los datos de la base, ejecutados y exportados (ver [Análisis](#análisis)).
 - **Cron diario** en GitHub Actions que actualiza la base y la commitea.
-- **54 tests** de conectores (sin red, con respuestas grabadas), normalización, upsert, ingesta, backtest y API.
+- **102 tests** de conectores (sin red, con respuestas grabadas), normalización, upsert, ingesta, backtest, derivados, novedades, avisos, calendario y API.
 
 ## Cómo correrlo
 
@@ -37,9 +40,10 @@ Otros comandos:
 
 | Comando | Qué hace |
 |---|---|
-| `make update` | Ingesta incremental y pronósticos (lo mismo que corre el cron). |
+| `make update` | Ingesta incremental, calendario, pronósticos y avisos (lo mismo que corre el cron). |
 | `make seed` | Borra la base y la reconstruye desde cero con toda la historia (unos 20 segundos). |
 | `make test` | Corre los tests. |
+| `make notebooks` | Ejecuta los notebooks contra la base y regenera `docs/analisis`. |
 | `make screenshots` | Saca las capturas de `docs/screenshots` con la app corriendo. |
 | `make zip` | Arma `../macro-dashboard.zip` sin el entorno virtual. |
 
@@ -78,10 +82,14 @@ macro/
   db.py              esquema, upsert idempotente, registro de corridas
   ingest.py          orquestador (python -m macro.ingest)
   derive.py          series derivadas (brecha, tasa real, inflación anualizada)
+  alerts.py          detección y consulta de novedades, feed Atom
+  notify.py          avisos de la última corrida (job summary, Telegram, mail)
+  calendario.py      calendario INDEC y BCRA: scraping, estados, iCalendar
   forecast.py        ETS/ARIMA + backtest (python -m macro.forecast)
   queries.py         capa de lectura con caché
   web/               FastAPI, plantillas Jinja2, CSS y Chart.js
-tests/               54 tests, sin red
+notebooks/           análisis ejecutados (inflación vs. tipo de cambio; tasa real y brecha)
+tests/               102 tests, sin red
 .github/workflows/   CI y actualización diaria
 ```
 
@@ -116,7 +124,8 @@ La conclusión es esperable: en series macro argentinas, modelos univariados sim
 | ![Serie con pronóstico](docs/screenshots/02-serie-pronostico.png) | ![Tipo de cambio](docs/screenshots/03-serie-tipo-de-cambio.png) |
 | ![Comparar países](docs/screenshots/04-comparar-paises.png) | ![Buscador](docs/screenshots/05-buscador.png) |
 | ![Estado de datos](docs/screenshots/06-estado-de-datos.png) | ![API](docs/screenshots/07-api-docs.png) |
-| ![Brecha cambiaria](docs/screenshots/08-brecha-cambiaria.png) | |
+| ![Brecha cambiaria](docs/screenshots/08-brecha-cambiaria.png) | ![Novedades](docs/screenshots/09-novedades.png) |
+| ![Calendario](docs/screenshots/10-calendario.png) | |
 
 ## API
 
@@ -130,16 +139,44 @@ La conclusión es esperable: en series macro argentinas, modelos univariados sim
 | `GET /api/indicators/{indicador}` | Un indicador en todos los países. |
 | `GET /api/compare` | Tabla comparativa entre países. |
 | `GET /api/derived` | Indicadores derivados (y el riesgo país) con último dato y fórmula. |
+| `GET /api/alerts?kind=&series=&source=&country=&freq=&since=` | Datos nuevos y revisiones detectados en cada ingesta. |
+| `GET /feed.atom` | Feed Atom de novedades (sin series diarias salvo `?diarias=1`). |
+| `GET /api/calendar?from=&to=&source=&series=&linked=` | Calendario de publicaciones con estado y series vinculadas. |
+| `GET /calendario.ics?source=` | Calendario en formato iCalendar. |
 | `GET /api/runs` | Corridas de ingesta y errores. |
 
 ## Actualización diaria
 
-[`.github/workflows/update-data.yml`](.github/workflows/update-data.yml) corre todos los días a las 7:00 de Argentina: ingesta incremental, pronósticos, tests y commit de `data/macro.db` si cambió. Para usar FRED, cargá `FRED_API_KEY` en *Settings → Secrets and variables → Actions* del repo. En *Settings → Actions → General* tiene que estar habilitado "Read and write permissions" para que el workflow pueda commitear.
+[`.github/workflows/update-data.yml`](.github/workflows/update-data.yml) corre todos los días a las 7:00 de Argentina: ingesta incremental, calendario, pronósticos, avisos de novedades, tests y commit de `data/macro.db` si cambió. Para usar FRED, cargá `FRED_API_KEY` en *Settings → Secrets and variables → Actions* del repo. En *Settings → Actions → General* tiene que estar habilitado "Read and write permissions" para que el workflow pueda commitear.
+
+**Avisos.** Siempre se escribe un resumen en la página del job y se agrega (o abre) un issue "Novedades de datos" con lo que se detectó; si no querés el issue, creá la variable de repositorio `NOTIFY_ISSUES` con valor `false`. Opcionales, por secrets del repo: `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID` para Telegram; `SMTP_HOST`, `ALERT_EMAIL_TO` (y `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `ALERT_EMAIL_FROM`) para mail. Sin ellos, esos canales no hacen nada. Detalle en la [sección 13 de la arquitectura](docs/ARCHITECTURE.md#13-novedades-alertas).
+
+## Calendario de publicaciones
+
+Dos fuentes, ambas páginas públicas que se leen por scraping:
+
+- [INDEC, Calendario de difusión](https://www.indec.gob.ar/indec/web/Calendario-Fecha-0): 2.743 publicaciones, de enero de 2019 a septiembre de 2027.
+- [BCRA, Calendario de informes](https://www.bcra.gob.ar/calendario-de-informes/): 96 publicaciones de 2026 (REM, Informe Monetario Mensual, IPOM, etc.).
+
+El BCRA no publica fechas de reuniones ni de anuncios de la tasa de política monetaria, así que no figuran. Las fechas del BCRA pueden reprogramarse y por eso se vuelven a leer todos los días. Cobertura, estados y fragilidades en la [sección 14 de la arquitectura](docs/ARCHITECTURE.md#14-calendario-de-publicaciones). `make update` (o `python -m macro.calendario`) lo actualiza.
+
+## Análisis
+
+Dos informes cortos hechos solo con los datos de la base. Los notebooks están ejecutados (se ven directo en GitHub) y exportados a Markdown y HTML:
+
+| Informe | Pregunta | Lectura |
+|---|---|---|
+| **Inflación vs. tipo de cambio, 2018-2025** · [notebook](notebooks/01-inflacion-vs-tipo-de-cambio.ipynb) · [markdown](docs/analisis/01-inflacion-vs-tipo-de-cambio.md) · [html](docs/analisis/01-inflacion-vs-tipo-de-cambio.html) | ¿Cuánto de las devaluaciones se traslada a los precios y con cuánta demora? | Correlación de 0,67 entre la inflación mensual y la variación mensual del A3500, que cae a 0,27 con dos meses de rezago. Un punto de depreciación se asocia con 0,5 a 0,65 puntos de inflación acumulados en seis meses, pero ese número se desvanece cuando se controla por la inercia de la inflación: no es un traslado causal. El vínculo cambia con el régimen. |
+| **Tasa real y brecha cambiaria** · [notebook](notebooks/02-tasa-real-y-brecha.ipynb) · [markdown](docs/analisis/02-tasa-real-y-brecha.md) · [html](docs/analisis/02-tasa-real-y-brecha.html) | ¿La brecha se mueve con la tasa real? | Con el cepo, tasa real de -11,7 % y brecha del blue de 70 %; antes y después, tasa real positiva y brecha de 2-3 %. Dentro del cepo, la correlación es de -0,68 en niveles y de -0,25 en diferencias: gran parte es tendencia compartida. |
+
+Los dos terminan con lo que los datos no permiten afirmar. `make notebooks` los vuelve a ejecutar.
 
 ## Limitaciones
 
 - Los datos anuales del Banco Mundial y del FMI llegan con rezago. El último año del FMI suele ser una estimación.
 - Yahoo Finance y ArgentinaDatos no son fuentes oficiales y pueden cambiar sin aviso. El riesgo país que publica ArgentinaDatos proviene del EMBI de J.P. Morgan, habitualmente vía Ámbito: se muestra como no oficial y no se presenta como un dato de J.P. Morgan.
+- Las novedades solo existen desde que se empezó a guardar el historial: la primera carga de cada serie no genera avisos.
+- El calendario depende del formato de dos páginas web que no tienen API; si cambian, la actualización lo informa y conserva lo anterior.
 - La base commiteada hace crecer el historial de git. Con más series, la base pasa a Postgres (ver el camino de escala en la arquitectura).
 
 ## Licencia

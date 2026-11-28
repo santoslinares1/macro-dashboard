@@ -97,7 +97,7 @@ Las dos usan `macro/queries.py`, que calcula el último dato contra el anterior 
 HTML renderizado en el servidor, CSS propio y Chart.js servido localmente para los gráficos. No hay build de JavaScript.
 
 ### 4.5 Scheduler
-Un workflow de GitHub Actions corre todos los días a las 10:00 UTC (7:00 en Argentina): instala dependencias, corre la ingesta incremental, recalcula los pronósticos, corre los tests y commitea la base si cambió. También se puede disparar a mano.
+Un workflow de GitHub Actions corre todos los días a las 10:00 UTC (7:00 en Argentina): instala dependencias, corre la ingesta incremental, actualiza el calendario de publicaciones, recalcula los pronósticos, manda los avisos de novedades, corre los tests y commitea la base si cambió. También se puede disparar a mano.
 
 ### 4.6 Pronóstico
 `macro/forecast.py` toma las series marcadas con `forecast: true` (reservas, inflación mensual, EMAE y saldo comercial), las lleva a frecuencia mensual (las diarias, al último dato de cada mes completo) y usa los últimos 10 años.
@@ -133,6 +133,8 @@ erDiagram
     series ||--o{ forecasts : tiene
     series ||--o{ forecast_metrics : tiene
     ingestion_runs ||--o{ ingestion_errors : registra
+    ingestion_runs ||--o{ releases : detecta
+    series ||--o{ releases : tiene
 
     sources {
         text id PK
@@ -200,6 +202,34 @@ erDiagram
         text series_id
         text message
     }
+    releases {
+        int id PK
+        int run_id FK
+        text series_id FK
+        text kind
+        text obs_date
+        real value
+        text prev_date
+        real prev_value
+        int n_new
+        text detected_at
+    }
+    calendar_events {
+        text id PK
+        text source
+        text event_date
+        text event_time
+        text title
+        text period
+        text url
+    }
+    calendar_sources {
+        text source PK
+        text fetched_at
+        int n_events
+        text first_date
+        text last_date
+    }
 ```
 
 - **Clave natural** de una observación: `(series_id, date)`. Es lo que hace idempotente al upsert.
@@ -214,10 +244,13 @@ erDiagram
 3. Para cada fuente, calcula desde qué fecha pedir cada serie y llama al conector.
 4. El conector devuelve observaciones crudas; la normalización las limpia.
 5. Upsert en `observations` en una transacción por serie. Se actualizan `last_date` y `updated_at`.
-6. `macro.derive` recalcula las series derivadas con lo ya guardado y hace el mismo upsert.
-7. Se registra la corrida en `ingestion_runs` y los errores en `ingestion_errors`.
-8. `python -m macro.forecast` recalcula pronósticos y métricas.
-9. La API lee de la base; la caché se invalida sola porque la clave incluye el id de la última corrida.
+6. Con las filas insertadas o revisadas del upsert, `macro.alerts` guarda las novedades (sección 13).
+7. `macro.derive` recalcula las series derivadas con lo ya guardado y hace el mismo upsert (y las mismas novedades).
+8. Se registra la corrida en `ingestion_runs` y los errores en `ingestion_errors`.
+9. `python -m macro.calendario` actualiza el calendario de publicaciones (sección 14).
+10. `python -m macro.forecast` recalcula pronósticos y métricas.
+11. `python -m macro.notify` avisa las novedades de la corrida (resumen del job, issue, Telegram, mail).
+12. La API lee de la base; la caché se invalida sola porque la clave incluye el id de la última corrida.
 
 ## 7. Estrategia de actualización
 
@@ -273,9 +306,86 @@ Lo que no cambia en ninguna etapa: el contrato del conector, la clave natural de
 ## 12. Roadmap
 
 1. **MVP (hecho):** 7 fuentes más una capa de derivados, ~80 series (más FRED si hay key), catálogo YAML, ingesta incremental, API con descarga CSV, web, pronóstico con backtest, cron diario, tests.
-2. Calendario de publicaciones (cuándo sale cada dato) y vista "próximos datos".
+2. **Calendario de publicaciones, novedades y notebooks de análisis (hecho):** secciones 13 a 15.
 3. Tipo de cambio real y más series derivadas (ya está la brecha, la tasa real y la inflación anualizada).
 4. Exportar a Excel y descargar varias series juntas.
 5. Postgres y despliegue (Render o Fly.io) con la base fuera del repo.
 6. Más fuentes: OCDE, BCB (Brasil), Banco Central de Chile, Banxico.
-7. Alertas por mail cuando sale un dato.
+7. Calendario del BCRA con reuniones y anuncios de la tasa de política monetaria, si el BCRA llega a publicarlo (hoy no existe).
+
+## 13. Novedades (alertas)
+
+**Qué es una novedad.** Cada corrida de ingesta compara lo que bajó de las fuentes con lo que ya estaba guardado. `db.upsert_observations` devuelve, además de los contadores, la lista de filas insertadas o revisadas, y `macro/alerts.py` las convierte en filas de la tabla `releases`:
+
+- **Dato nuevo (`new`):** observaciones con fecha posterior a la última que tenía la serie. Si llegan varias juntas (por ejemplo, el lunes), se guarda una sola con la última fecha y la cantidad en `n_new`. Se guarda también el valor anterior.
+- **Revisión (`revision`):** una observación que ya existía cambió de valor. Se guarda el valor viejo. Máximo cinco por serie y corrida, las más recientes.
+
+**Qué no es una novedad.**
+
+- La primera carga de una serie (sin datos previos). Cargar diez años de historia no es un aviso.
+- Rellenar un hueco con una fecha anterior a la última.
+- Las revisiones de las series derivadas (consecuencia de la revisión de un insumo, que ya tiene su aviso) y las de Yahoo Finance (la última barra diaria se mueve durante el día).
+
+Estas reglas están en el docstring de `macro/alerts.py` y cubiertas por `tests/test_alerts.py`. Como la detección compara contra la corrida anterior, correr la ingesta dos veces seguidas no duplica nada.
+
+**Dónde se ve.**
+
+| Superficie | Detalle |
+|---|---|
+| `/novedades` | Feed agrupado por día, con filtros por tipo, fuente y país. Por defecto sin series diarias (cotizaciones, reservas), que cambian todos los días; se incluyen con `diarias=1`. |
+| `/api/alerts` | JSON. Filtros: `kind` (`new` o `revision`), `series`, `source`, `country`, `freq` (por ejemplo `M,Q,A`), `run_id`, `since`, `limit`. |
+| `/feed.atom` | Atom 1.0 para cualquier lector de feeds. Mismos criterios que la página (sin diarias salvo `?diarias=1`). Los ids de las entradas son estables. |
+| Portada y página de cada serie | Últimas novedades y próxima publicación. |
+
+**Avisos fuera de la web** (`python -m macro.notify`, un paso del workflow diario). Avisa solo lo de la última corrida y, por defecto, sin series diarias:
+
+1. **Resumen del job** de GitHub Actions (`$GITHUB_STEP_SUMMARY`): siempre que haya novedades.
+2. **Issue "Novedades de datos"** (etiqueta `novedades`): si no hay uno abierto lo crea; si hay, agrega un comentario. Usa el `GITHUB_TOKEN` del workflow (permiso `issues: write`). Se desactiva creando la variable de repositorio `NOTIFY_ISSUES` con valor `false`.
+3. **Telegram:** si existen los secrets `TELEGRAM_BOT_TOKEN` y `TELEGRAM_CHAT_ID`.
+4. **Mail:** si existen `SMTP_HOST` y `ALERT_EMAIL_TO` (opcionales `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `ALERT_EMAIL_FROM`).
+
+Sin secrets, Telegram y mail no hacen nada. Un canal que falla se registra y no corta a los demás. Con la variable `DASHBOARD_URL` del repositorio, los avisos llevan links absolutos a las series. Los pasos de GitHub Actions no se pueden probar desde acá: lo que sí tiene tests es la lógica de `notify.py` (selección, texto, Telegram con transporte simulado, mail con SMTP simulado).
+
+**Limitación.** La base se commitea en el repo y el historial de novedades vive en ella; si se reconstruye con `make seed`, el historial se pierde (y la carga completa no genera avisos, por diseño).
+
+## 14. Calendario de publicaciones
+
+**Fuentes.** Dos páginas públicas, sin API documentada. No se estima ni se completa ninguna fecha a mano.
+
+| Fuente | Qué trae | Cómo se lee | Cobertura (28/11/2026) |
+|---|---|---|---|
+| INDEC, [Calendario de difusión](https://www.indec.gob.ar/indec/web/Calendario-Fecha-0) | Todas las publicaciones del INDEC, con fecha y hora. | La página arma el calendario con un pedido AJAX a `/Calendario/Fecha/0` (requiere el header `X-Requested-With: XMLHttpRequest`), que devuelve HTML con el JSON en una variable JavaScript (`var CalendarJson`). | 2.743 publicaciones, del 03/01/2019 al 30/09/2027. |
+| BCRA, [Calendario de informes](https://www.bcra.gob.ar/calendario-de-informes/) | Cronograma anual: REM, Informe Monetario Mensual, IPOM, Informe de Estabilidad Financiera, Boletín Estadístico, Informe sobre Bancos, Balance Cambiario, etc. | Tabla HTML. | 96 publicaciones, solo 2026 (hasta el 31/12/2026). El BCRA aclara que las fechas pueden reprogramarse. Se publica al cierre del día hábil, sin hora. |
+
+**Lo que falta y por qué.**
+
+- El BCRA **no publica un calendario de reuniones ni de anuncios de la tasa de política monetaria**: su página de comunicados lista solo los ya emitidos. Por eso no hay fechas de decisiones de tasa en el calendario. No se infieren de reglas viejas (el esquema de COPOM mensual de 2018 ya no rige).
+- No hay fechas del BCRA para 2027 porque todavía no las publicó.
+- Los calendarios en PDF del INDEC (`calendario_2sem2026.pdf`, `calendario_1sem2027.pdf`) tienen la misma información que la página, que es la que se usa.
+
+**Fragilidad.** Ambos son scraping de HTML. Si cambia el formato, el parser levanta un error explícito (`ConnectorError`), la actualización conserva lo que ya había y el paso del workflow está marcado `continue-on-error`. Los parsers tienen tests con extractos reales de las dos páginas (`tests/fixtures/indec_calendar.html` y `bcra_calendar.html`, de los que se sacaron los datos personales de quien cargó cada fila).
+
+**Modelo.** Tablas `calendar_events` (una fila por publicación: fecha, hora si la hay, título, período de referencia, link) y `calendar_sources` (cuándo se consultó cada fuente, cuántas publicaciones y qué rango de fechas). Al actualizar, las fechas pasadas se conservan siempre; de las futuras se borra lo que la fuente dejó de listar (reprogramaciones).
+
+**Período y series vinculadas.** El período de referencia sale del final del título ("... Octubre de 2026", "... Tercer trimestre de 2026"); si el título tiene dos períodos, queda vacío. En el REM el período es el mes anterior a la publicación, porque el propio informe dice "publicado el 5 de noviembre, relevamiento del 28 al 30 de octubre". La sección `calendar_links` de `config/series.yaml` une publicaciones con series por expresión regular sobre el título: IPC nacional con inflación mensual, interanual y núcleo; EMAE; Intercambio comercial (ICA); Mercado de trabajo (EPH); REM con la expectativa a 12 meses. Las publicaciones sin regla (la mayoría) se muestran sin vínculo.
+
+**Estado de cada publicación** (se calcula al consultar, no se guarda):
+
+| Estado | Cuándo |
+|---|---|
+| Próximo / Hoy | La fecha (y hora, si hay) no pasó. |
+| Cargado en la base | Pasó la fecha y todas las series vinculadas tienen un dato igual o posterior al período. Si hubo una novedad registrada se muestra el día en que se detectó. |
+| Cargado en parte | Algunas series sí y otras no. |
+| Salió, falta cargar | Pasó la fecha y la base todavía no tiene el dato. Es información real, no un error: datos.gob.ar suele actualizarse días después de que el INDEC publica. |
+| Fecha pasada | Publicación sin series vinculadas: solo se sabe que la fecha pasó. |
+
+**Superficies.** `/calendario` (próximos 45 días y últimos 14, o un mes entero con `?mes=2026-12`; filtros por fuente y por series del dashboard), `/api/calendar` (filtros `from`, `to`, `source`, `series`, `linked`, `q`) y `/calendario.ics` (iCalendar con zona horaria de Buenos Aires: las del INDEC con hora, 30 minutos; las del BCRA de día completo). Argentina no tiene horario de verano, así que la zona se define con un desplazamiento fijo de -03:00.
+
+## 15. Notebooks de análisis
+
+En `notebooks/` hay dos análisis cortos hechos solo con datos de la base (`MACRO_DB` permite apuntar a otra):
+
+1. `01-inflacion-vs-tipo-de-cambio.ipynb`: traslado de devaluaciones a precios entre 2018 y 2025 (correlaciones con rezago, regresión de rezagos distribuidos con errores HAC, modelo con inercia, ventanas móviles, causalidad en los dos sentidos).
+2. `02-tasa-real-y-brecha.ipynb`: relación entre la tasa real ex ante y la brecha del blue y del CCL, por régimen cambiario, en niveles y en diferencias.
+
+Se entregan **ejecutados** (con tablas y gráficos guardados) y exportados a `docs/analisis/` en Markdown (se ve en GitHub) y HTML autónomo. `make notebooks` (o `python scripts/notebooks.py`) los vuelve a ejecutar contra la base actual y regenera las exportaciones. El texto de cada notebook cita números de la base al 28/11/2026; las celdas de código recalculan todo, pero el texto hay que revisarlo a mano si los datos cambian (las ventanas terminan en diciembre de 2025, así que solo lo movería una revisión de datos oficiales). `tests/test_notebooks.py` verifica que estén ejecutados, sin errores y con gráficos.
