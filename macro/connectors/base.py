@@ -50,6 +50,16 @@ class HttpClient:
         )
 
     def get_json(self, url: str, params: dict | None = None):
+        r = self._get(url, params)
+        try:
+            return r.json()
+        except ValueError as exc:
+            raise ConnectorError(f"respuesta no JSON en {url}") from exc
+
+    def get_text(self, url: str, params: dict | None = None, headers: dict | None = None) -> str:
+        return self._get(url, params, headers).text
+
+    def _get(self, url: str, params: dict | None = None, headers: dict | None = None) -> httpx.Response:
         last_exc: Exception | None = None
         for attempt in range(1, self.max_retries + 1):
             wait = self.min_interval - (time.monotonic() - self._last)
@@ -57,7 +67,7 @@ class HttpClient:
                 self._sleep(wait)
             self._last = time.monotonic()
             try:
-                r = self._client.get(url, params=params)
+                r = self._client.get(url, params=params, headers=headers)
             except httpx.TransportError as exc:  # timeouts, DNS, conexión
                 last_exc = exc
             else:
@@ -66,10 +76,7 @@ class HttpClient:
                 elif r.status_code >= 400:
                     raise ConnectorError(f"HTTP {r.status_code} en {url}: {r.text[:200]}")
                 else:
-                    try:
-                        return r.json()
-                    except ValueError as exc:
-                        raise ConnectorError(f"respuesta no JSON en {url}") from exc
+                    return r
             if attempt < self.max_retries:
                 delay = self.backoff * 2 ** (attempt - 1)
                 log.warning("reintento %s/%s en %.1fs: %s", attempt, self.max_retries, delay, last_exc)
