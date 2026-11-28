@@ -1,0 +1,5 @@
+{"status": 200, "metadata": {"resultset": {"count": 3, "offset": 0, "limit": 3000}},
+ "results": [{"idVariable": 1, "detalle": [
+   {"fecha": "2026-11-25", "valor": 48748.0},
+   {"fecha": "2026-11-24", "valor": 48819.0},
+   {"fecha": "2026-11-20", "valor": 49367.0}]}]}
