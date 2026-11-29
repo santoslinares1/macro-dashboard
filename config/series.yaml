@@ -47,6 +47,11 @@ sources:
     name: "ArgentinaDatos, API no oficial (cotizaciones y riesgo país, a partir de Ámbito y del EMBI de J.P. Morgan)"
     url: "https://argentinadatos.com/"
     official: false
+  bis:
+    short: "BIS"
+    name: "Banco de Pagos Internacionales (BIS), datos abiertos: tasas de política, tipos de cambio e inflación"
+    url: "https://data.bis.org/"
+    official: true
   derived:
     short: "Calculado"
     name: "Serie calculada a partir de otras series de esta base"
@@ -59,6 +64,11 @@ countries:
   CHL: Chile
   MEX: México
   USA: Estados Unidos
+  URY: Uruguay
+  PRY: Paraguay
+  BOL: Bolivia
+  PER: Perú
+  COL: Colombia
   WLD: Mundo
 
 series:
@@ -131,7 +141,9 @@ series:
 
 # Indicadores que se expanden a todos los países de la lista.
 multi_country:
-  countries: [ARG, BRA, CHL, MEX, USA]
+  countries: [ARG, BRA, CHL, MEX, USA, URY, PRY, BOL, PER, COL]
+  # Cada indicador puede traer su propia lista `countries`: solo se pide lo que la fuente publica.
+  # Un país que no figura queda sin serie y la web lo muestra vacío (no se completa con nada).
   indicators:
     - {source: imf, key: NGDP_RPCH, indicator: gdp_growth, category: Actividad,
        name: "Crecimiento del PIB real", unit: "% anual", frequency: A,
@@ -157,6 +169,24 @@ multi_country:
     - {source: worldbank, key: NE.RSB.GNFS.ZS, indicator: trade_balance, category: Sector externo,
        name: "Balanza de bienes y servicios", unit: "% del PIB", frequency: A}
 
+    # --- BIS: tasas, inflación mensual y tipo de cambio de la región (panel /paises) ---
+    - {source: bis, key: "WS_CBPOL/M.{area}", countries: [ARG, BRA, CHL, COL, MEX, PER],
+       indicator: policy_rate, category: Tasas,
+       name: "Tasa de política monetaria", unit: "% anual", frequency: M,
+       notes: "BIS, Central bank policy rates, fin de mes. Cada banco central define su tasa (SELIC en Brasil, TPM en Chile, etc.). El BIS no publica Uruguay, Paraguay ni Bolivia. Argentina: el BIS informa que desde el 10 de julio de 2025 no hay tasa de política adoptada, por eso la serie termina en junio de 2025."}
+    - {source: bis, key: "WS_LONG_CPI/M.{area}.771", countries: [ARG, BRA, CHL, COL, MEX, PER],
+       indicator: cpi_yoy, category: Precios,
+       name: "Inflación interanual (IPC, BIS)", unit: "% interanual", frequency: M,
+       notes: "BIS, Long series on consumer prices, variación a 12 meses. Es el dato que cada oficina de estadística informa al BIS, así que puede diferir en decimales del dato local y suele llegar con un mes más de rezago. El BIS no publica Uruguay, Paraguay ni Bolivia en esta base."}
+    - {source: bis, key: "WS_XRU/M.{area}..A", countries: [ARG, BRA, CHL, URY, PRY, BOL, PER, COL, MEX],
+       indicator: fx_usd, category: Mercados,
+       name: "Tipo de cambio (moneda local por USD, promedio mensual)", unit: "moneda local por USD", frequency: M,
+       notes: "BIS, US dollar exchange rates, promedio del período. Un valor más alto es una moneda local más débil. Cada país tiene su propia moneda, así que los niveles no se comparan entre países: se compara la variación."}
+    - {source: derived, formula: yoy_pct, inputs: {level: "{c}-fx-usd"}, countries: [ARG, BRA, CHL, URY, PRY, BOL, PER, COL, MEX],
+       indicator: fx_var_12m, category: Mercados,
+       name: "Variación interanual del tipo de cambio (moneda local por USD)", unit: "%", frequency: M,
+       notes: "((promedio mensual / promedio del mismo mes un año antes) - 1) x 100, sobre la serie del BIS. Positivo = la moneda local se depreció frente al dólar; negativo = se apreció."}
+
 # Filas de la tabla comparativa entre países (indicador -> etiqueta).
 compare:
   - {indicator: gdp_growth, label: "Crecimiento del PIB"}
@@ -166,6 +196,34 @@ compare:
   - {indicator: current_account, label: "Cuenta corriente"}
   - {indicator: trade_balance, label: "Balanza comercial"}
   - {indicator: reserves, label: "Reservas"}
+
+# Panel regional (/paises): qué indicadores se comparan, en qué orden, y qué serie aporta cada país.
+# La serie de cada país es `<iso3>-<indicador con guiones>`; `series` permite apuntar a otra.
+# `note` aparece junto al indicador y `country_notes` junto a un país puntual.
+regional:
+  default_country: BRA
+  countries: [ARG, BRA, CHL, URY, PRY, BOL, PER, COL, MEX]
+  indicators:
+    - {indicator: cpi_yoy, label: "Inflación interanual", group: Precios,
+       note: "Mensual, fuente BIS para los seis países que publica. Uruguay, Paraguay y Bolivia no están en esa fuente: ver 'Inflación promedio anual' (FMI, anual) para compararlos."}
+    - {indicator: inflation_avg, label: "Inflación promedio anual", group: Precios,
+       note: "Anual, FMI WEO. Cubre los nueve países; el último año es una estimación."}
+    - {indicator: gdp_growth, label: "Crecimiento del PIB", group: Actividad,
+       note: "Anual, FMI WEO. El último año es una estimación."}
+    - {indicator: unemployment, label: "Desempleo", group: Actividad,
+       note: "Anual, FMI WEO. Las definiciones y coberturas nacionales difieren."}
+    - {indicator: policy_rate, label: "Tasa de política monetaria", group: Tasas,
+       note: "Mensual, fin de mes, fuente BIS. Uruguay, Paraguay y Bolivia no están en esa fuente.",
+       country_notes: {ARG: "El BIS informa que desde julio de 2025 no hay tasa de política adoptada: el último dato es de junio de 2025."}}
+    - {indicator: fx_var_12m, label: "Tipo de cambio: variación interanual", group: Mercados,
+       note: "Mensual, promedio del mes, fuente BIS. Positivo = depreciación de la moneda local frente al dólar."}
+    - {indicator: embi, label: "Riesgo país (spread soberano)", group: Riesgo,
+       series: {ARG: arg-riesgo-pais},
+       note: "Diaria. Solo Argentina: no encontramos una fuente pública, gratuita y sin clave con el spread de los demás países que se pueda consultar de forma automática."}
+    - {indicator: gov_debt, label: "Deuda bruta del gobierno general", group: Fiscal,
+       note: "Anual, FMI WEO, % del PIB. El último año es una estimación."}
+    - {indicator: current_account, label: "Cuenta corriente", group: Sector externo,
+       note: "Anual, FMI WEO, % del PIB. El último año es una estimación."}
 
 # Series calculadas a partir de otras ya guardadas. No tienen conector:
 # las recompute macro.derive después de cada ingesta.

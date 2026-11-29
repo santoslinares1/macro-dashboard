@@ -1,0 +1,19 @@
+FREQ,REF_AREA,CURRENCY,COLLECTION,UNIT_MULT,DECIMALS,AVAILABILITY,TITLE,TIME_PERIOD,OBS_VALUE,OBS_STATUS,OBS_PRE_BREAK,OBS_CONF
+M,AR,ARS,A,0,16,A, Exchange rates against USD Argentina - Argentine peso - Monthly - Average of observations through period,2026-03,1396.338715,A,,F
+M,AR,ARS,A,0,16,A, Exchange rates against USD Argentina - Argentine peso - Monthly - Average of observations through period,2026-04,1381.45228,A,,F
+M,AR,ARS,A,0,16,A, Exchange rates against USD Argentina - Argentine peso - Monthly - Average of observations through period,2026-05,1397.2372368421,A,,F
+M,AR,ARS,A,0,16,A, Exchange rates against USD Argentina - Argentine peso - Monthly - Average of observations through period,2026-06,1450.2727761905,A,,F
+M,AR,ARS,A,0,16,A, Exchange rates against USD Argentina - Argentine peso - Monthly - Average of observations through period,2026-07,1487.0038095238,A,,F
+M,AR,ARS,A,0,16,A, Exchange rates against USD Argentina - Argentine peso - Monthly - Average of observations through period,2026-08,1499.962935,A,,F
+M,AR,ARS,A,0,16,A, Exchange rates against USD Argentina - Argentine peso - Monthly - Average of observations through period,2026-09,1513.8869727273,A,,F
+M,AR,ARS,A,0,16,A, Exchange rates against USD Argentina - Argentine peso - Monthly - Average of observations through period,2026-10,1525.0191428571,A,,F
+M,BO,BOB,A,0,6,A, Exchange rates against USD Bolivia - Boliviano - Monthly - Average of observations through period,2026-03,6.91,A,,F
+M,BO,BOB,A,0,6,A, Exchange rates against USD Bolivia - Boliviano - Monthly - Average of observations through period,2026-04,6.91,A,,F
+M,BR,BRL,A,0,16,A, Exchange rates against USD Brazil - Brazilian real - Monthly - Average of observations through period,2026-03,5.2342364416727,A,,F
+M,BR,BRL,A,0,16,A, Exchange rates against USD Brazil - Brazilian real - Monthly - Average of observations through period,2026-04,5.0258124155292,A,,F
+M,BR,BRL,A,0,16,A, Exchange rates against USD Brazil - Brazilian real - Monthly - Average of observations through period,2026-05,4.9852332834347,A,,F
+M,BR,BRL,A,0,16,A, Exchange rates against USD Brazil - Brazilian real - Monthly - Average of observations through period,2026-06,5.1219491532174,A,,F
+M,BR,BRL,A,0,16,A, Exchange rates against USD Brazil - Brazilian real - Monthly - Average of observations through period,2026-07,5.1192673794363,A,,F
+M,BR,BRL,A,0,16,A, Exchange rates against USD Brazil - Brazilian real - Monthly - Average of observations through period,2026-08,5.1481447010831,A,,F
+M,BR,BRL,A,0,16,A, Exchange rates against USD Brazil - Brazilian real - Monthly - Average of observations through period,2026-09,5.1445005885517,A,,F
+M,BR,BRL,A,0,16,A, Exchange rates against USD Brazil - Brazilian real - Monthly - Average of observations through period,2026-10,5.12721089803,A,,F

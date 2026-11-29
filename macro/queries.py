@@ -112,7 +112,8 @@ def list_series(conn, q: str = "", country: str = "", category: str = "", source
 
 
 COUNTRY_NAMES = {"ARG": "Argentina", "BRA": "Brasil", "CHL": "Chile", "MEX": "México",
-                 "USA": "Estados Unidos EEUU", "WLD": "Mundo"}
+                 "USA": "Estados Unidos EEUU", "WLD": "Mundo", "URY": "Uruguay", "PRY": "Paraguay",
+                 "BOL": "Bolivia", "PER": "Perú", "COL": "Colombia"}
 
 
 def get_series(conn, series_id: str) -> dict | None:

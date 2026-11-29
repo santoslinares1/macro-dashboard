@@ -17,6 +17,7 @@
       <a href="/" class="{% if request.url.path == '/' %}active{% endif %}">Inicio</a>
       <a href="/indicadores" class="{% if request.url.path.startswith('/indicadores') %}active{% endif %}">Indicadores</a>
       <a href="/comparar/gdp_growth" class="{% if request.url.path.startswith('/comparar') %}active{% endif %}">Comparar países</a>
+      <a href="/paises" class="{% if request.url.path.startswith('/paises') %}active{% endif %}">Región</a>
       <a href="/novedades" class="{% if request.url.path.startswith('/novedades') %}active{% endif %}">Novedades</a>
       <a href="/calendario" class="{% if request.url.path.startswith('/calendario') %}active{% endif %}">Calendario</a>
       <a href="/estado" class="{% if request.url.path.startswith('/estado') %}active{% endif %}">Estado de datos</a>
@@ -31,7 +32,7 @@
 {% block content %}{% endblock %}
 </main>
 <footer class="wrap footer">
-  Datos de INDEC, Ministerio de Economía y BCRA (vía datos.gob.ar y API BCRA), Banco Mundial, FMI y FRED.
+  Datos de INDEC, Ministerio de Economía y BCRA (vía datos.gob.ar y API BCRA), Banco Mundial, FMI, BIS y FRED.
   Dólar blue/MEP/CCL y riesgo país vía ArgentinaDatos (fuente no oficial). Mercados vía Yahoo Finance (fuente no oficial).
   Los indicadores derivados y los pronósticos son cálculos propios, no datos oficiales.
   · v{{ version }}

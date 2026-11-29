@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+{% block title %}Argentina y la región{% endblock %}
+{% macro cell(c, freq, with_src=True) -%}
+  {% if c and c.value is not none %}
+    <span class="strong">{{ c.value|num }}</span>
+    <span class="cell-meta">{{ c.date|fdate(freq) }}{% if c.estimate %} <span class="badge warn" title="El FMI publica estimaciones para el año en curso">est.</span>{% endif %}{% if c.lagging %} <span class="badge plain" title="Su último dato es bastante más viejo que el de otros países">rezagado</span>{% endif %}</span>
+  {% else %}<span class="empty" title="Sin dato">s/d</span>{% endif %}
+{%- endmacro %}
+{% block content %}
+<h1>Argentina y la región</h1>
+<p class="muted">Indicadores comparables de Argentina, Brasil, Chile, Uruguay, Paraguay, Bolivia, Perú, Colombia y México, con fuentes públicas y gratuitas (BIS, FMI y la ingesta propia de Argentina).
+  Cada dato lleva su fecha y su frecuencia. Si una fuente no publica un país, la celda queda vacía: no se completa con nada.</p>
+
+<div class="callout">
+  <strong>Cómo leer la comparación.</strong>
+  Los países no publican al mismo ritmo: hay datos mensuales (BIS), anuales (FMI) y diarios (riesgo país), y cada fuente tiene su propio rezago.
+  Por eso <strong>las fechas de una misma fila pueden no coincidir</strong>, y la diferencia entre dos países solo es una comparación limpia cuando el dato es del mismo período.
+  Los valores del FMI para el año en curso son estimaciones (marcados <span class="badge warn">est.</span>).
+</div>
+
+<form class="picker" method="get" action="/paises">
+  <label>Comparar Argentina con
+    <select name="pais" onchange="this.form.submit()">
+      {% for c in options %}<option value="{{ c.code }}" {{ 'selected' if c.code == pais }}>{{ c.name }}</option>{% endfor %}
+    </select>
+  </label>
+  <input type="hidden" name="indicador" value="{{ ind.indicator }}">
+  <noscript><button type="submit">Ver</button></noscript>
+</form>
+
+<section class="panel">
+  <div class="panel-head"><h2>Argentina y {{ pais_name }}, lado a lado</h2></div>
+  <div class="table-wrap flat">
+  <table class="table versus">
+    <thead><tr><th>Indicador</th><th class="num">Argentina</th><th class="num">{{ pais_name }}</th><th class="num">Diferencia</th><th>Frecuencia</th></tr></thead>
+    <tbody>
+    {% for r in vs %}
+      <tr>
+        <td><a href="/paises?pais={{ pais }}&indicador={{ r.indicator }}">{{ r.label }}</a>
+          <div class="cell-meta">{{ r.unit }}</div></td>
+        <td class="num hl">{{ cell(r.arg, r.frequency) }}</td>
+        <td class="num">{{ cell(r.other, r.frequency) }}</td>
+        <td class="num">
+          {% if r.diff is not none %}
+            <span class="strong">{{ '%+.2f'|format(r.diff)|replace('.', ',') }} {{ r.diff_unit if r.diff_unit in ('pp', 'pb') }}</span>
+            {% if not r.same_date %}<div class="cell-meta">fechas distintas</div>{% endif %}
+          {% else %}<span class="empty">s/d</span>{% if r.diff_note %}<div class="cell-meta">{{ r.diff_note }}</div>{% endif %}{% endif %}
+        </td>
+        <td>{{ r.frequency_label }}</td>
+      </tr>
+      {% for code, text in r.country_notes.items() %}
+      <tr class="note-row"><td colspan="5">{{ countries.get(code, code) }}: {{ text }}</td></tr>
+      {% endfor %}
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="muted small">La diferencia se calcula con el último dato de cada país, sea cual sea su fecha. Es en puntos porcentuales (pp) cuando el indicador es un porcentaje.</p>
+</section>
+
+<h2>Un indicador, toda la región</h2>
+<div class="tabs">
+  {% for i in data.indicators %}<a href="/paises?pais={{ pais }}&indicador={{ i.indicator }}" class="{{ 'active' if i.indicator == ind.indicator }}">{{ i.label }}</a>{% endfor %}
+</div>
+
+<section class="panel">
+  <div class="panel-head"><h2>{{ ind.label }} <small class="muted">{{ ind.unit }} · {{ ind.frequency_label|lower }}</small></h2></div>
+  {% if ind.n_with_data > 0 %}
+  <div class="chart-tools"><button type="button" id="toggle-arg" class="btn-small">Ocultar Argentina</button></div>
+  <div class="chart-box"><canvas id="chart"></canvas></div>
+  <p class="muted small">Hacé clic en un país de la leyenda para ocultarlo o mostrarlo. Argentina va en trazo grueso{% if pais != base %} y {{ pais_name }} en trazo medio{% endif %}. Si la escala de Argentina aplana al resto, ocultala con el botón.</p>
+  {% else %}
+  <p class="muted">Ningún país del panel tiene datos de este indicador en la base.</p>
+  {% endif %}
+  {% if ind.note %}<p class="small">{{ ind.note }}</p>{% endif %}
+  {% if ind.mixed_dates and ind.n > 1 %}
+  <p class="small warn-text">Las fechas del último dato no coinciden entre países ({{ ind.dates[0]|fdate(ind.frequency) }} a {{ ind.dates[-1]|fdate(ind.frequency) }}). Comparar los últimos valores mezcla períodos distintos.</p>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <div class="panel-head"><h2>Ranking regional <small class="muted">de mayor a menor valor</small></h2></div>
+  {% if ind.arg_rank %}<p class="small">Argentina ocupa el puesto <strong>{{ ind.arg_rank }}</strong> de {{ ind.n }} países con dato vigente.</p>
+  {% elif ind.cells[base].value is not none %}<p class="small">El último dato de Argentina es demasiado viejo para ordenarlo contra los demás: figura aparte, sin puesto.</p>{% endif %}
+  <div class="table-wrap flat">
+  <table class="table ranking">
+    <thead><tr><th class="num">#</th><th>País</th><th class="num">Último dato</th><th>Fecha</th><th>Frecuencia</th><th>Fuente</th></tr></thead>
+    <tbody>
+    {% for r in ind.ranking %}
+      <tr class="{{ 'hl' if r.country == base else 'selected' if r.country == pais }}">
+        <td class="num muted">{{ r.rank }}</td>
+        <td><a href="/serie/{{ r.series_id }}">{{ countries.get(r.country, r.country) }}</a></td>
+        <td class="num strong">{{ r.value|num }}</td>
+        <td>{{ r.date|fdate(ind.frequency) }}
+          {% if r.estimate %}<span class="badge warn" title="Estimación del FMI">est.</span>{% endif %}
+          {% if r.lagging %}<span class="badge plain" title="Su último dato es bastante más viejo que el de otros países">rezagado</span>{% endif %}</td>
+        <td>{{ ind.frequency_label }}</td>
+        <td><a href="{{ r.source_url }}" target="_blank" rel="noopener">{{ r.source }} ↗</a>{% if not r.official %} <span class="badge warn">No oficial</span>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    {% for r in ind.lagging %}
+      <tr class="lagged {{ 'hl' if r.country == base }}">
+        <td class="num muted" title="Fuera del ranking">-</td>
+        <td><a href="/serie/{{ r.series_id }}">{{ countries.get(r.country, r.country) }}</a></td>
+        <td class="num">{{ r.value|num }}</td>
+        <td>{{ r.date|fdate(ind.frequency) }} <span class="badge plain" title="Su último dato es bastante más viejo que el de otros países">rezagado</span></td>
+        <td>{{ ind.frequency_label }}</td>
+        <td><a href="{{ r.source_url }}" target="_blank" rel="noopener">{{ r.source }} ↗</a>{% if not r.official %} <span class="badge warn">No oficial</span>{% endif %}
+          <div class="cell-meta">Fuera del ranking: dato vencido</div></td>
+      </tr>
+    {% endfor %}
+    {% for code in ind.missing %}
+      <tr class="missing">
+        <td class="num muted">-</td>
+        <td>{{ countries.get(code, code) }}</td>
+        <td class="num"><span class="empty">s/d</span></td>
+        <td colspan="3" class="muted">{{ 'Sin datos cargados todavía.' if ind.cells[code].has_series else 'La fuente no publica este país: no hay serie.' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<h2>Panel completo</h2>
+<p class="muted small">Último dato disponible de cada país. Debajo de cada valor, su fecha. «s/d» significa que no hay dato.</p>
+<div class="table-wrap">
+<table class="table matrix">
+  <thead><tr><th>Indicador</th>
+    {% for c in data.countries %}<th class="num {{ 'hl' if c.code == base else 'sel' if c.code == pais }}">{{ c.name }}</th>{% endfor %}
+    <th>Frecuencia · fuente</th></tr></thead>
+  <tbody>
+  {% for i in data.indicators %}
+    <tr>
+      <td><a href="/paises?pais={{ pais }}&indicador={{ i.indicator }}">{{ i.label }}</a><div class="cell-meta">{{ i.unit }}</div></td>
+      {% for c in data.countries %}<td class="num {{ 'hl' if c.code == base else 'sel' if c.code == pais }}">{{ cell(i.cells[c.code], i.frequency) }}</td>{% endfor %}
+      <td class="small">{{ i.frequency_label }}{% if i.ranking %} · {{ (i.ranking|map(attribute='source')|unique|list)|join(', ') }}{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div>
+
+<h2>Fuentes y limitaciones</h2>
+<ul class="small sources">
+  {% for i in data.indicators %}<li><strong>{{ i.label }}</strong> ({{ i.frequency_label|lower }}): {{ i.note }}</li>{% endfor %}
+  <li>El Banco Mundial se usa para series anuales de respaldo (inflación al consumidor, PIB, reservas, balanza) y el FMI para las proyecciones del WEO; el panel toma del FMI los cierres hasta el año en curso y descarta años futuros.</li>
+  <li>Todos los datos se leen de fuentes públicas sin clave. La API del panel está en <a href="/docs#/región">/docs</a> (<code>/api/regional</code>).</li>
+</ul>
+
+{% if ind.n_with_data > 0 %}
+<script>
+  const chart = regionalChart(document.getElementById('chart'), {{ hist|tojson }}, {{ countries|tojson }}, {{ base|tojson }}, {{ pais|tojson }});
+  const btn = document.getElementById('toggle-arg');
+  const argIdx = chart.data.datasets.findIndex((d) => d.label === {{ countries[base]|tojson }});
+  if (argIdx < 0) btn.hidden = true;
+  btn.addEventListener('click', () => {
+    const show = !chart.isDatasetVisible(argIdx);
+    chart.setDatasetVisibility(argIdx, show);
+    chart.update();
+    btn.textContent = show ? 'Ocultar Argentina' : 'Mostrar Argentina';
+  });
+</script>
+{% endif %}
+{% endblock %}

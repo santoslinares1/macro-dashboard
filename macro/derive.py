@@ -12,6 +12,7 @@ Fórmulas (declaradas en config/series.yaml):
 - annualize_mom: ((1 + m/100) ** 12 - 1) * 100
 - annualize_3m: (producto de 3 meses consecutivos) ** 4 - 1, en %
 - yoy_from_mom: producto de 12 meses consecutivos - 1, en %
+- yoy_pct: (valor / valor del mismo mes un año antes - 1) * 100, sobre una serie mensual
 """
 
 from __future__ import annotations
@@ -112,7 +113,19 @@ def compute_yoy_from_mom(cpi: list[tuple[str, float]]) -> list[Observation]:
     return out
 
 
+def compute_yoy_pct(level: list[tuple[str, float]]) -> list[Observation]:
+    """Variación porcentual contra el mismo mes del año anterior. Si falta ese mes, se omite el punto."""
+    by_date = dict(level)
+    out: list[Observation] = []
+    for d, v in level:
+        prev = by_date.get(month_shift(d, -12))
+        if prev:
+            out.append(Observation(d, (v / prev - 1.0) * 100.0))
+    return out
+
+
 FORMULAS = {
+    "yoy_pct": ("level", None, lambda a, _b: compute_yoy_pct(a)),
     "gap": ("numerator", "denominator", compute_gap),
     "fisher_exante": ("rate", "expected_inflation", compute_fisher_exante),
     "annualize_mom": ("cpi_mom", None, lambda a, _b: compute_annualize_mom(a)),

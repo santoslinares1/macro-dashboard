@@ -14,7 +14,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from .. import __version__, alerts, calendario, db, queries
+from .. import __version__, alerts, calendario, db, queries, regional
 from ..catalog import load_catalog
 from ..fmt import fmt_change, fmt_date, fmt_num
 
@@ -149,6 +149,42 @@ def api_indicator(indicator: str, conn=Depends(get_conn)):
 @app.get("/api/compare", tags=["comparación"])
 def api_compare(conn=Depends(get_conn)):
     return queries.compare(conn, queries.catalog_tuple(catalog), COUNTRIES)
+
+
+def _regional_country(code: str) -> str:
+    code = code.upper()
+    if code not in catalog.regional.get("countries", []):
+        raise HTTPException(404, f"país fuera del panel regional: {code}")
+    return code
+
+
+@app.get("/api/regional", tags=["región"])
+def api_regional(conn=Depends(get_conn)):
+    """Panel regional: para cada indicador, el último dato de cada país con su fecha, frecuencia y
+    fuente, y el ranking de mayor a menor. Un país sin serie o sin datos viene con `value: null`."""
+    return regional.panel(conn, catalog)
+
+
+@app.get("/api/regional/vs/{country}", tags=["región"])
+def api_regional_vs(country: str, conn=Depends(get_conn)):
+    """Argentina contra un país de la región, indicador por indicador."""
+    code = _regional_country(country)
+    return {"country": code, "name": catalog.countries.get(code, code),
+            "rows": regional.versus(regional.panel(conn, catalog), code)}
+
+
+@app.get("/api/regional/{indicator}", tags=["región"])
+def api_regional_indicator(
+        indicator: str,
+        countries: str = Query("", description="Códigos ISO3 separados por coma. Vacío = todos los del panel."),
+        start: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$", description="YYYY-MM-DD"),
+        conn=Depends(get_conn)):
+    """Serie histórica de un indicador para varios países, lista para graficar."""
+    chosen = [c.strip().upper() for c in countries.split(",") if c.strip()]
+    out = regional.history(conn, catalog, indicator, chosen or None, start)
+    if out is None:
+        raise HTTPException(404, "indicador fuera del panel regional")
+    return out
 
 
 @app.get("/api/runs", tags=["meta"])
@@ -313,6 +349,20 @@ def compare_page(request: Request, indicator: str, conn=Depends(get_conn)):
     return templates.TemplateResponse(request, "compare.html", {
         "rows": rows, "data": data, "label": label, "indicator": indicator,
         "options": catalog.compare,
+    })
+
+
+@app.get("/paises", response_class=HTMLResponse, include_in_schema=False)
+def regional_page(request: Request, pais: str = "", indicador: str = "", conn=Depends(get_conn)):
+    data = regional.panel(conn, catalog)
+    codes = [c["code"] for c in data["countries"]]
+    pais = pais.upper() if pais.upper() in codes and pais.upper() != regional.BASE_COUNTRY else data["default_country"]
+    ind = next((i for i in data["indicators"] if i["indicator"] == indicador), data["indicators"][0])
+    hist = regional.history(conn, catalog, ind["indicator"])
+    return templates.TemplateResponse(request, "paises.html", {
+        "data": data, "pais": pais, "pais_name": catalog.countries.get(pais, pais), "ind": ind,
+        "vs": regional.versus(data, pais), "hist": hist, "base": regional.BASE_COUNTRY,
+        "options": [c for c in data["countries"] if c["code"] != regional.BASE_COUNTRY],
     })
 
 

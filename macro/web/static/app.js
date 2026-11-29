@@ -1,5 +1,5 @@
 // Gráficos con Chart.js. Sin build: funciones globales que llaman las plantillas.
-const PALETTE = ['#1f6feb', '#0a7d4f', '#d97706', '#c0392b', '#6b2fb3', '#0e7490'];
+const PALETTE = ['#1f6feb', '#0a7d4f', '#d97706', '#c0392b', '#6b2fb3', '#0e7490', '#db2777', '#475569', '#b7791f', '#65a30d'];
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const nf = new Intl.NumberFormat('es-AR', { maximumFractionDigits: 2 });
 
@@ -90,4 +90,25 @@ function compareChart(canvas, data, ids, countryCodes, countries) {
       borderWidth: 2, pointRadius: 2, spanGaps: true, tension: .1 };
   });
   new Chart(canvas, { type: 'line', data: { labels: dates.map((d) => d.slice(0, 4)), datasets }, options: baseOptions('') });
+}
+
+// Gráfico multi-país del panel regional. `hist` = respuesta de /api/regional/{indicador}.
+const REGION_COLORS = { ARG: '#1f6feb', BRA: '#0a7d4f', CHL: '#c0392b', URY: '#0e7490', PRY: '#d97706',
+  BOL: '#6b2fb3', PER: '#b7791f', COL: '#db2777', MEX: '#475569' };
+
+function regionalChart(canvas, hist, names, base, selected) {
+  const codes = Object.keys(hist.series).filter((c) => hist.series[c].points.length);
+  const dates = [...new Set(codes.flatMap((c) => hist.series[c].points.map((p) => p.date)))].sort();
+  const datasets = codes.map((c) => {
+    const byDate = Object.fromEntries(hist.series[c].points.map((p) => [p.date, p.value]));
+    const color = REGION_COLORS[c] || '#888';
+    const width = c === base ? 3.5 : c === selected ? 2.5 : 1.5;
+    return { label: names[c] || c, data: dates.map((d) => byDate[d] ?? null), borderColor: color, backgroundColor: color,
+      borderWidth: width, pointRadius: dates.length > 40 ? 0 : 2.5, spanGaps: false, tension: .1,
+      order: c === base ? 0 : c === selected ? 1 : 2 };
+  });
+  const opts = baseOptions(hist.unit);
+  opts.scales.x.ticks.callback = function (v) { return label(this.getLabelForValue(v), hist.frequency === 'A' ? 'A' : 'M'); };
+  opts.plugins.tooltip.callbacks.title = (items) => items.length ? label(items[0].label, hist.frequency) : '';
+  return new Chart(canvas, { type: 'line', data: { labels: dates, datasets }, options: opts });
 }

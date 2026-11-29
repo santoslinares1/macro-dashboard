@@ -48,6 +48,7 @@ class Catalog:
     series: list[SeriesSpec]
     compare: list[dict] = field(default_factory=list)
     calendar_links: list[dict] = field(default_factory=list)
+    regional: dict = field(default_factory=dict)
 
     def by_source(self) -> dict[str, list[SeriesSpec]]:
         out: dict[str, list[SeriesSpec]] = {}
@@ -73,6 +74,9 @@ def source_url_for(source: str, key: str, country: str) -> str:
         return f"https://data.worldbank.org/indicator/{base_key}?locations={_iso2(country)}"
     if source == "imf":
         return f"https://www.imf.org/external/datamapper/{base_key}@WEO/{country}"
+    if source == "bis":
+        flow = base_key.split("/")[0]
+        return f"https://data.bis.org/topics/{_BIS_TOPIC.get(flow, 'CBPOL')}"
     if source == "fred":
         return f"https://fred.stlouisfed.org/series/{base_key}"
     if source == "yahoo":
@@ -86,11 +90,17 @@ def source_url_for(source: str, key: str, country: str) -> str:
     return ""
 
 
-_ISO2 = {"ARG": "AR", "BRA": "BR", "CHL": "CL", "MEX": "MX", "USA": "US", "WLD": "1W"}
+_BIS_TOPIC = {"WS_CBPOL": "CBPOL", "WS_XRU": "XRU", "WS_LONG_CPI": "CPI"}
+
+_ISO2 = {"ARG": "AR", "BRA": "BR", "CHL": "CL", "MEX": "MX", "USA": "US", "WLD": "1W",
+         "URY": "UY", "PRY": "PY", "BOL": "BO", "PER": "PE", "COL": "CO"}
 
 
-def _iso2(iso3: str) -> str:
+def iso2(iso3: str) -> str:
     return _ISO2.get(iso3, iso3)
+
+
+_iso2 = iso2
 
 
 def _calendar_links(raw: dict, series_ids: set[str]) -> list[dict]:
@@ -103,6 +113,24 @@ def _calendar_links(raw: dict, series_ids: set[str]) -> list[dict]:
         re.compile(rule["match"])
         out.append({"source": rule["source"], "match": rule["match"], "series": list(rule["series"])})
     return out
+
+
+def _regional(raw: dict, countries: dict[str, str], series: list[SeriesSpec]) -> dict:
+    """Valida el bloque `regional`: países conocidos, indicadores y series que existen."""
+    reg = raw.get("regional") or {}
+    if not reg:
+        return {}
+    ids = {s.id for s in series}
+    unknown = [c for c in reg.get("countries", []) if c not in countries]
+    if unknown:
+        raise ValueError(f"regional: países sin nombre en `countries`: {unknown}")
+    if reg.get("default_country") not in reg.get("countries", []):
+        raise ValueError("regional: default_country tiene que estar en la lista de países")
+    for item in reg.get("indicators", []):
+        for c, sid in (item.get("series") or {}).items():
+            if sid not in ids:
+                raise ValueError(f"regional: {item['indicator']} apunta a una serie inexistente {sid}")
+    return reg
 
 
 def load_catalog(path: Path | str | None = None) -> Catalog:
@@ -124,10 +152,14 @@ def load_catalog(path: Path | str | None = None) -> Catalog:
         items.append(item)
     mc = raw.get("multi_country") or {}
     for ind in mc.get("indicators", []):
-        for c in mc.get("countries", []):
-            item = dict(ind)
+        for c in ind.get("countries") or mc.get("countries", []):
+            item = {k: v for k, v in ind.items() if k != "countries"}
             item["country"] = c
             item["id"] = f"{c.lower()}-{ind['indicator'].replace('_', '-')}"
+            if item["source"] == "derived":
+                # "{c}" en los inputs se reemplaza por el país en minúsculas
+                item["inputs"] = {k: str(v).format(c=c.lower()) for k, v in (ind.get("inputs") or {}).items()}
+                item["key"] = item.get("key") or item.get("formula") or "derived"
             items.append(item)
 
     series: list[SeriesSpec] = []
@@ -164,4 +196,4 @@ def load_catalog(path: Path | str | None = None) -> Catalog:
             )
         )
     return Catalog(sources=sources, countries=countries, series=series, compare=raw.get("compare", []),
-                   calendar_links=_calendar_links(raw, seen))
+                   calendar_links=_calendar_links(raw, seen), regional=_regional(raw, countries, series))
