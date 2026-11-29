@@ -50,6 +50,7 @@ flowchart LR
         A5[FRED<br/>opcional]
         A6[Yahoo Finance<br/>no oficial]
         A7[ArgentinaDatos<br/>no oficial]
+        A8[BIS<br/>tasas, FX, inflación]
     end
 
     subgraph Ingesta
@@ -59,13 +60,13 @@ flowchart LR
         D[Derivación<br/>brecha, tasa real, infl. anualizada]
     end
 
-    S[(SQLite<br/>Postgres-ready)]
+    S[(PostgreSQL<br/>o SQLite)]
     F[Pronóstico<br/>ETS / ARIMA + backtest]
     API[FastAPI<br/>JSON + HTML]
     W[Web<br/>Jinja + Chart.js]
     GH[GitHub Actions<br/>cron diario]
 
-    A1 & A2 & A3 & A4 & A5 & A6 & A7 --> C --> N --> U --> S
+    A1 & A2 & A3 & A4 & A5 & A6 & A7 & A8 --> C --> N --> U --> S
     S --> D --> S
     S --> F --> S
     S --> API --> W
@@ -76,7 +77,7 @@ flowchart LR
 ## 4. Componentes
 
 ### 4.1 Ingesta (ETL)
-- **Catálogo** (`config/series.yaml`): define cada serie con id, fuente, clave en la fuente, país, indicador, unidad, frecuencia, escala y link. Para Banco Mundial y FMI se define el indicador una vez y se expande a los cinco países.
+- **Catálogo** (`config/series.yaml`): define cada serie con id, fuente, clave en la fuente, país, indicador, unidad, frecuencia, escala y link. Para Banco Mundial y FMI se define el indicador una vez y se expande a los diez países (cada indicador puede traer su propia lista de países, para pedir solo lo que la fuente publica).
 - **Conectores** (`macro/connectors/`): una clase por fuente que hereda de `Connector`. Cada una sabe pedir datos a su API y devolver una lista de `Observation(date, value)` por serie. Se registran en un diccionario, así que sumar una fuente nueva es escribir una clase y una línea de registro. Los conectores que permiten pedir varias series juntas (Banco Mundial, FMI) implementan `fetch_many` para hacer un request por indicador y no uno por país.
 - **Cliente HTTP compartido**: timeout, reintentos con backoff exponencial ante errores de red, 429 y 5xx, y un límite de requests por segundo por fuente.
 - **Normalización** (`macro/normalize.py`): fechas al inicio del período según la frecuencia, aplicación de escala (por ejemplo, 0,079 a 7,9 %), descarte de nulos y no numéricos, deduplicación por fecha.
@@ -84,7 +85,7 @@ flowchart LR
 - **Derivación** (`macro/derive.py`): lee observaciones ya guardadas y escribe series nuevas con el mismo upsert idempotente. Las fórmulas y los insumos se declaran en `config/series.yaml` bajo `derived:`. No hay conector para la fuente lógica `derived`. Si falta un insumo, esa fecha o esa serie se omite; no se interpola ni se rellena.
 
 ### 4.2 Almacenamiento
-SQLite en `data/macro.db`. Todo el acceso pasa por `macro/db.py` con SQL estándar (`INSERT ... ON CONFLICT DO UPDATE`), que funciona igual en Postgres. Los cambios de esquema se aplican con una lista de migraciones mínimas (`ALTER TABLE ... ADD COLUMN`) al iniciar.
+PostgreSQL si existe `DATABASE_URL`; si no, SQLite en `data/macro.db`. Todo el acceso pasa por `macro/db.py` con SQL estándar (`INSERT ... ON CONFLICT DO UPDATE`, `RETURNING`), que corre igual en los dos motores. Los cambios de esquema se aplican con una lista de migraciones versionadas (tabla `schema_migrations`) al iniciar. Detalle en la [sección 16](#16-postgres).
 
 ### 4.3 API
 FastAPI con dos caras sobre la misma capa de consultas:
@@ -128,6 +129,7 @@ Si falta un mes en la ventana, ese punto no se calcula. La interanual compuesta 
 
 ```mermaid
 erDiagram
+    schema_migrations
     sources ||--o{ series : publica
     series ||--o{ observations : tiene
     series ||--o{ forecasts : tiene
@@ -281,7 +283,7 @@ erDiagram
 
 | Etapa | Series | Cambios |
 |---|---|---|
-| Hoy | 50 a 100 | SQLite, un proceso, cron diario en GitHub Actions, base commiteada en el repo. |
+| Hoy | 50 a 160 | Postgres (o SQLite), un proceso, cron diario en GitHub Actions. Con SQLite la base va commiteada en el repo; con Postgres externo, no. |
 | 1 | ~1.000 | Postgres administrado. La base sale del repo. Ingesta en paralelo por fuente con un pool de workers. Catálogo en la base en vez de YAML. Búsqueda en SQL en vez de filtrar en memoria. |
 | 2 | ~10.000 | Cola de tareas (Celery o RQ) con una tarea por serie y prioridad según frecuencia. Calendario de publicación por fuente para pedir solo cuando hay dato nuevo. Redis para caché. Índices por `(series_id, date)` y particionado por año. |
 | 3 | ~50.000 | TimescaleDB o ClickHouse para observaciones, metadata en Postgres. Búsqueda con full text (Postgres `tsvector` u OpenSearch). API detrás de CDN. Monitoreo de frescura con alertas. Equipo de curaduría para el catálogo. |
@@ -293,7 +295,7 @@ Lo que no cambia en ninguna etapa: el contrato del conector, la clave natural de
 | Decisión | Por qué | Lo que se resigna |
 |---|---|---|
 | Python | Ecosistema de datos (pandas, statsmodels) y conectores simples. | Menos rendimiento que Go para ingesta masiva. No importa a esta escala. |
-| SQLite | Cero instalación, un archivo, se puede commitear. SQL estándar para migrar. | Un solo escritor a la vez. Alcanza con una ingesta diaria. |
+| PostgreSQL principal, SQLite de respaldo | Postgres para correr en serio (concurrencia, base fuera del repo); SQLite para clonar y mirar sin instalar nada. El mismo SQL corre en los dos. | Una capa propia mínima en lugar de un ORM, y dos motores que probar (la suite corre en ambos). |
 | FastAPI | Tipado, validación y documentación OpenAPI automática. Sirve JSON y HTML desde el mismo proceso. | Nada relevante. |
 | Web con Jinja + Chart.js en vez de Streamlit | Streamlit es más rápido de armar pero se ve como un prototipo y no expone una API. Así queda una separación clara entre API y presentación, y la web carga rápido. | Más HTML y CSS a mano. |
 | Sin framework de frontend (React) | No hace falta estado complejo. Evita un build de Node. | Si crece la interactividad, migrar a Next.js consumiendo la misma API. |
@@ -309,7 +311,7 @@ Lo que no cambia en ninguna etapa: el contrato del conector, la clave natural de
 2. **Calendario de publicaciones, novedades y notebooks de análisis (hecho):** secciones 13 a 15.
 3. Tipo de cambio real y más series derivadas (ya está la brecha, la tasa real y la inflación anualizada).
 4. Exportar a Excel y descargar varias series juntas.
-5. Postgres y despliegue (Render o Fly.io) con la base fuera del repo.
+5. Postgres (hecho, ver sección 16) y despliegue (Render o Fly.io) con la base fuera del repo.
 6. Más fuentes: OCDE, BCB (Brasil), Banco Central de Chile, Banxico.
 7. Calendario del BCRA con reuniones y anuncios de la tasa de política monetaria, si el BCRA llega a publicarlo (hoy no existe).
 
@@ -389,3 +391,53 @@ En `notebooks/` hay dos análisis cortos hechos solo con datos de la base (`MACR
 2. `02-tasa-real-y-brecha.ipynb`: relación entre la tasa real ex ante y la brecha del blue y del CCL, por régimen cambiario, en niveles y en diferencias.
 
 Se entregan **ejecutados** (con tablas y gráficos guardados) y exportados a `docs/analisis/` en Markdown (se ve en GitHub) y HTML autónomo. `make notebooks` (o `python scripts/notebooks.py`) los vuelve a ejecutar contra la base actual y regenera las exportaciones. El texto de cada notebook cita números de la base al 28/11/2026; las celdas de código recalculan todo, pero el texto hay que revisarlo a mano si los datos cambian (las ventanas terminan en diciembre de 2025, así que solo lo movería una revisión de datos oficiales). `tests/test_notebooks.py` verifica que estén ejecutados, sin errores y con gráficos.
+
+
+## 16. Postgres
+
+**Qué se hizo.** `macro/db.py` abre la base que indique `DATABASE_URL` (psycopg 3) o, si no hay, el archivo SQLite. El resto del código (consultas, ingesta, derivadas, novedades, calendario, pronósticos, API) sigue escrito con marcadores `?` y filas accesibles por nombre; la capa adapta eso a cada driver. No se usó un ORM: son diez tablas y consultas simples, y un ORM habría reescrito todo sin ganar nada.
+
+**Diferencias que absorbe la capa:**
+
+| Tema | SQLite | PostgreSQL |
+|---|---|---|
+| Marcadores | `?` | `%s` (se convierte, respetando literales entre comillas) |
+| Filas | `sqlite3.Row` | clase `Row` (tupla con acceso por nombre) |
+| Claves autoincrementales | `INTEGER PRIMARY KEY AUTOINCREMENT` | `SERIAL`; el id nuevo se obtiene con `RETURNING id` en los dos |
+| Reales | `REAL` | `DOUBLE PRECISION` (el esquema se traduce al crearlo) |
+| Introspección de columnas | `PRAGMA table_info` | `information_schema.columns` |
+| `LIKE` | insensible a mayúsculas | sensible: la búsqueda del calendario usa `LOWER(...) LIKE LOWER(?)` |
+| Identidad de la base para la caché | archivo | host, puerto, base y esquema |
+
+**Esquema y migraciones.** `init_db` crea lo que falta (`CREATE TABLE IF NOT EXISTS`) y aplica las migraciones pendientes de la lista `MIGRATIONS` (versión, descripción, `ALTER TABLE ... ADD COLUMN`), anotándolas en `schema_migrations`. `python -m macro.db status` muestra la versión. La web verifica el esquema una vez por proceso y no en cada pedido.
+
+**Carga de observaciones.** El upsert pasó a `executemany` por serie: una ida y vuelta por lote y no por fila, que en Postgres remoto importa. Sigue siendo idempotente y sigue contando revisiones.
+
+**Migración de datos.** `python -m macro.migrate` copia las tablas en orden de claves foráneas, dentro de una transacción, y compara conteos. Con los datos reales (93.100 observaciones, 2.839 eventos de calendario) tarda poco más de un segundo contra un Postgres local.
+
+**Tests en los dos motores.** `tests/conftest.py` decide el motor: con `TEST_DATABASE_URL`, cada test crea un esquema propio (`?schema=t_...`) y lo borra al terminar, así que la suite puede correr en paralelo con otras sobre la misma base. Además aísla el entorno (`GITHUB_STEP_SUMMARY`, claves de avisos, `DATABASE_URL`) para que un test pase igual en CI, en una notebook o con un Postgres real configurado.
+
+**CI.** `ci.yml` tiene dos jobs: tests con SQLite y tests con un service container `postgres:16`, más una prueba de la migración de la base commiteada. `update-data.yml` usa el secret opcional `DATABASE_URL` (ver README).
+
+**Lo que falta para producción:** un pool de conexiones, TLS obligatorio en la URL (`?sslmode=require`) y copias de seguridad, que dependen del proveedor.
+
+## 17. Panel regional
+
+**Datos.** Todo sale de series de la misma tabla `observations`. Se sumaron cinco países (Uruguay, Paraguay, Bolivia, Perú y Colombia) a los indicadores del FMI y del Banco Mundial, y una fuente nueva, el **BIS** (`macro/connectors/bis.py`), que publica en CSV por SDMX sin clave:
+
+| Conjunto BIS | Clave en el catálogo | Qué trae |
+|---|---|---|
+| `WS_CBPOL` | `WS_CBPOL/M.{area}` | tasa de política monetaria, fin de mes |
+| `WS_LONG_CPI` | `WS_LONG_CPI/M.{area}.771` | inflación interanual (unidad 771) |
+| `WS_XRU` | `WS_XRU/M.{area}..A` | tipo de cambio por USD, promedio del período |
+
+El conector pide todos los países de una misma clave en un solo request (`M.AR+BR+CL`) y reparte las filas por país. Los países que el BIS no publica no tienen serie en el catálogo (cada indicador del bloque `multi_country` puede traer su lista `countries`), así que la ingesta no genera errores permanentes por datos que no existen. La variación interanual del tipo de cambio es una serie derivada (`yoy_pct`) calculada sobre la del BIS.
+
+**Presentación.** El bloque `regional` de `config/series.yaml` declara los indicadores del panel, su orden, las notas y qué serie aporta cada país (por defecto `<iso3>-<indicador>`). `macro/regional.py` arma la matriz indicador x país con una sola consulta, y la usan por igual la página `/paises` y `/api/regional`. Reglas:
+
+- Cada celda trae valor, fecha, frecuencia, fuente, si es estimación (FMI, año en curso) y si está rezagada (más de 30 días en las diarias, 90 en las mensuales y un año en las anuales detrás del país con el dato más nuevo).
+- El ranking es de mayor a menor y solo con datos vigentes. Los rezagados se muestran aparte y no se restan contra los demás.
+- Una celda vacía distingue "la fuente no publica este país" (no hay serie en el catálogo) de "todavía sin datos".
+- Una serie calculada se rotula con la fuente de la que sale ("Calculado sobre BIS").
+
+**Qué no se hizo.** Spread soberano de los demás países: la única fuente gratuita sin clave que encontramos (EMBIG del BCRP, Perú) está detrás de una protección anti-bots y no responde a pedidos automáticos. No se buscó una forma de saltearla. Tasas de política de Uruguay, Paraguay y Bolivia: el BIS no las publica.
