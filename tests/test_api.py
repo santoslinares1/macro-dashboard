@@ -6,10 +6,8 @@ from macro.normalize import Observation
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch, catalog):
-    path = tmp_path / "api.db"
-    monkeypatch.setattr(config, "DB_PATH", path)
-    conn = db.connect(path)
+def client(db_target, catalog):
+    conn = db.connect(db_target)
     db.init_db(conn)
     db.sync_catalog(conn, catalog)
     db.upsert_observations(conn, "arg-reservas", [Observation("2026-11-24", 100.0), Observation("2026-11-25", 110.0)])

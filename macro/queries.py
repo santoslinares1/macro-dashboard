@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import sqlite3
 import time
 import unicodedata
 from functools import wraps
+from typing import Any
 
 from . import db
 from .catalog import Catalog
@@ -22,9 +22,8 @@ def cached(fn):
     versión y vuelve inválido todo lo cacheado sin necesidad de borrarlo."""
 
     @wraps(fn)
-    def wrapper(conn: sqlite3.Connection, *args, **kwargs):
-        db_file = conn.execute("PRAGMA database_list").fetchone()["file"]
-        key = (fn.__name__, db_file, args, tuple(sorted(kwargs.items())), db.data_version(conn))
+    def wrapper(conn: db.Connection, *args, **kwargs):
+        key = (fn.__name__, conn.target, args, tuple(sorted(kwargs.items())), db.data_version(conn))
         hit = _cache.get(key)
         if hit and time.monotonic() - hit[0] < CACHE_TTL:
             return hit[1]
@@ -41,7 +40,7 @@ def is_rate(unit: str) -> bool:
     return any(h in unit for h in RATE_HINTS)
 
 
-def _series_row(r: sqlite3.Row) -> dict:
+def _series_row(r: Any) -> dict:
     d = dict(r)
     d["official"] = bool(d.get("official", 1))
     d["forecast"] = bool(d.get("forecast", 0))
@@ -57,7 +56,7 @@ WHERE s.active = 1
 """
 
 
-def latest_two(conn: sqlite3.Connection, series_id: str) -> tuple[dict | None, dict | None]:
+def latest_two(conn: db.Connection, series_id: str) -> tuple[dict | None, dict | None]:
     rows = conn.execute(
         "SELECT date, value FROM observations WHERE series_id = ? ORDER BY date DESC LIMIT 2", (series_id,)
     ).fetchall()
@@ -76,7 +75,7 @@ def change(last: dict | None, prev: dict | None, unit: str) -> dict | None:
     return {"value": diff / abs(prev["value"]) * 100, "kind": "pct"}
 
 
-def summarize(conn: sqlite3.Connection, s: dict) -> dict:
+def summarize(conn: db.Connection, s: dict) -> dict:
     last, prev = latest_two(conn, s["id"])
     return {**s, "last": last, "prev": prev, "change": change(last, prev, s["unit"])}
 

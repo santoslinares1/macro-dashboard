@@ -194,9 +194,8 @@ def test_ics_output(loaded, catalog):
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch, loaded):
+def client(monkeypatch, loaded):
     loaded.commit()
-    monkeypatch.setattr(config, "DB_PATH", tmp_path / "test.db")
     monkeypatch.setattr(cal, "now_ar", lambda: NOW)
     from macro.web import app as appmod
     return TestClient(appmod.app)

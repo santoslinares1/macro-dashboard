@@ -17,6 +17,11 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      # Opcional. Si el secret DATABASE_URL existe (postgresql://usuario:clave@host:5432/base), la ingesta,
+      # los pronósticos y los avisos corren contra esa base y NO se commitea data/macro.db.
+      # Si no existe, la variable queda vacía y se usa data/macro.db, que se commitea al final.
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -65,9 +70,10 @@ jobs:
           fi
 
       - name: Tests
-        run: pytest -q
+        run: pytest -q   # los tests ignoran DATABASE_URL: nunca tocan la base real
 
       - name: Commit de la base si cambió
+        if: ${{ env.DATABASE_URL == '' }}   # con base externa no hay archivo que commitear
         run: |
           python -c "import sqlite3; sqlite3.connect('data/macro.db').execute('VACUUM')"
           if git diff --quiet -- data/macro.db; then

@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import io
 import re
-import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 from typing import Iterator
@@ -54,9 +53,14 @@ COUNTRIES = ("ARG", "BRA", "CHL", "MEX", "USA")
 FREQ_LABEL = {"D": "Diaria", "M": "Mensual", "Q": "Trimestral", "A": "Anual"}
 
 
-def get_conn() -> Iterator[sqlite3.Connection]:
+_READY: set[str] = set()  # bases cuyo esquema ya se verificó en este proceso
+
+
+def get_conn() -> Iterator[db.Connection]:
     conn = db.connect()
-    db.init_db(conn)
+    if conn.target not in _READY:
+        db.init_db(conn)
+        _READY.add(conn.target)
     try:
         yield conn
     finally:

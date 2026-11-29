@@ -28,7 +28,6 @@ import html
 import json
 import logging
 import re
-import sqlite3
 import sys
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
@@ -169,7 +168,7 @@ def fetch_source(source: str, http: HttpClient | None = None) -> list[Event]:
     return events
 
 
-def store(conn: sqlite3.Connection, source: str, events: list[Event], today: str | None = None) -> dict:
+def store(conn: db.Connection, source: str, events: list[Event], today: str | None = None) -> dict:
     """Guarda los eventos. Lo ya publicado (fecha anterior a hoy) se conserva siempre;
     de las fechas futuras se borra lo que la fuente ya no lista (reprogramaciones)."""
     today = today or datetime.now(AR_TZ).date().isoformat()
@@ -198,7 +197,7 @@ def store(conn: sqlite3.Connection, source: str, events: list[Event], today: str
     return {"events": len(events), "removed": len(stale)}
 
 
-def refresh(conn: sqlite3.Connection, sources: list[str] | None = None, http: HttpClient | None = None,
+def refresh(conn: db.Connection, sources: list[str] | None = None, http: HttpClient | None = None,
             today: str | None = None) -> dict[str, dict]:
     """Actualiza cada fuente por separado: si una falla, queda lo que había y se sigue."""
     db.init_db(conn)
@@ -240,7 +239,7 @@ def now_ar() -> datetime:
 
 
 def list_events(
-    conn: sqlite3.Connection,
+    conn: db.Connection,
     catalog: Catalog,
     start: str | None = None,
     end: str | None = None,
@@ -264,7 +263,7 @@ def list_events(
         where.append("source = ?")
         args.append(source)
     if q:
-        where.append("title LIKE ?")
+        where.append("LOWER(title) LIKE LOWER(?)")
         args.append(f"%{q}%")
     sql = "SELECT * FROM calendar_events" + (" WHERE " + " AND ".join(where) if where else "")
     sql += " ORDER BY event_date " + ("DESC" if descending else "ASC") + ", COALESCE(event_time, '') , title"
@@ -313,7 +312,7 @@ def _event_dict(conn, r: dict, ids: list[str], last: dict, names: dict, now: dat
     }
 
 
-def coverage(conn: sqlite3.Connection) -> list[dict]:
+def coverage(conn: db.Connection) -> list[dict]:
     return [dict(r) for r in conn.execute("SELECT * FROM calendar_sources ORDER BY source")]
 
 

@@ -17,7 +17,6 @@ Reglas (están acá y no en la ingesta para poder probarlas solas):
 
 from __future__ import annotations
 
-import sqlite3
 from xml.sax.saxutils import escape
 
 from . import db
@@ -30,7 +29,7 @@ NO_REVISION_ALERTS = {"derived", "yahoo"}
 
 
 def record(
-    conn: sqlite3.Connection,
+    conn: db.Connection,
     run_id: int | None,
     spec: SeriesSpec,
     events: list,
@@ -68,7 +67,7 @@ def record(
 
 
 def list_alerts(
-    conn: sqlite3.Connection,
+    conn: db.Connection,
     limit: int = 100,
     kind: str | None = None,
     series_id: str | None = None,
@@ -123,7 +122,7 @@ def _decorate(a: dict) -> dict:
     return a
 
 
-def latest_run(conn: sqlite3.Connection) -> int | None:
+def latest_run(conn: db.Connection) -> int | None:
     """Última corrida de ingesta. Los avisos se mandan solo de esta: si no detectó nada,
     no se repite lo de una corrida anterior."""
     r = conn.execute("SELECT MAX(id) AS r FROM ingestion_runs").fetchone()

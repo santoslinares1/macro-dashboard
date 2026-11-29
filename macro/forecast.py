@@ -141,8 +141,9 @@ def run(conn=None) -> int:
     targets = conn.execute("SELECT id, frequency FROM series WHERE forecast = 1 AND active = 1").fetchall()
     done = 0
     for t in targets:
-        df = pd.read_sql_query("SELECT date, value FROM observations WHERE series_id = ? ORDER BY date",
-                               conn, params=(t["id"],))
+        rows = conn.execute("SELECT date, value FROM observations WHERE series_id = ? ORDER BY date",
+                            (t["id"],)).fetchall()
+        df = pd.DataFrame([(r["date"], r["value"]) for r in rows], columns=["date", "value"])
         y = to_monthly(df, t["frequency"]) if len(df) else pd.Series(dtype=float)
         if y.dropna().shape[0] < MIN_HISTORY:
             log.warning("%s: historia insuficiente (%d meses)", t["id"], y.dropna().shape[0])

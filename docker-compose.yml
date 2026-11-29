@@ -1,0 +1,22 @@
+# Postgres local para desarrollo y pruebas: `docker compose up -d --wait postgres` (o `make db-up`).
+# Usuario, clave y base son de desarrollo; no los uses tal cual fuera de tu máquina.
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: macro-postgres
+    environment:
+      POSTGRES_USER: macro
+      POSTGRES_PASSWORD: macro
+      POSTGRES_DB: macro
+    ports:
+      - "5432:5432"
+    volumes:
+      - macro-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U macro -d macro"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  macro-pgdata:

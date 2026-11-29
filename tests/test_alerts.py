@@ -71,10 +71,8 @@ def test_revisions_are_capped_per_series_and_run(conn):
 # ---------- API, feed y página ----------
 
 @pytest.fixture
-def client(tmp_path, monkeypatch, catalog):
-    path = tmp_path / "news.db"
-    monkeypatch.setattr(config, "DB_PATH", path)
-    conn = db.connect(path)
+def client(db_target, catalog):
+    conn = db.connect(db_target)
     db.init_db(conn)
     db.sync_catalog(conn, catalog)
     run_id = db.start_run(conn, "incremental")
